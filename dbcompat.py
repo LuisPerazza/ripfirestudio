@@ -235,6 +235,12 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- Só a data e quem excluiu (cliente ou loja), para o Painel contar: nenhum dado da pessoa.
+CREATE TABLE IF NOT EXISTS account_deletions (
+    created_at DOUBLE PRECISION NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS staff_users (
     username TEXT PRIMARY KEY,
     password_hash TEXT NOT NULL,
@@ -305,7 +311,7 @@ CREATE TABLE IF NOT EXISTS digital_downloads (
 PG_TABLES = (
     "artworks", "orders", "shirt_mockups", "customers", "customer_sessions",
     "library_categories", "library_arts", "page_hits", "privacy_requests", "digital_downloads", "settings",
-    "staff_users", "staff_totp", "staff_sessions", "password_resets", "cart_items",
+    "staff_users", "staff_totp", "staff_sessions", "password_resets", "cart_items", "account_deletions",
 )
 
 

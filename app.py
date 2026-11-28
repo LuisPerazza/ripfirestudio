@@ -348,6 +348,8 @@ def init_db():
                        customer_whatsapp TEXT, sale_type TEXT NOT NULL, total REAL NOT NULL,
                        folder_path TEXT NOT NULL, data_json TEXT NOT NULL)""")
         con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        # Contas excluídas (só data e quem excluiu), para o Painel.
+        con.execute("CREATE TABLE IF NOT EXISTS account_deletions (created_at REAL NOT NULL, deleted_by TEXT NOT NULL DEFAULT '')")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
                        role TEXT NOT NULL, created_at REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '')""")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_totp (username TEXT PRIMARY KEY, secret TEXT NOT NULL,
@@ -2249,10 +2251,10 @@ def delete_my_account(payload: AccountDelete, customer: dict[str, Any] = Depends
         login_guard(fail_keys)
         if not verify_password(payload.password, customer["password_hash"]):
             login_failed(fail_keys, "Senha incorreta.", 400)
-    return {"ok": True, "deleted_unpaid_orders": delete_customer_account(customer)}
+    return {"ok": True, "deleted_unpaid_orders": delete_customer_account(customer, "cliente")}
 
 
-def delete_customer_account(customer: dict[str, Any]) -> int:
+def delete_customer_account(customer: dict[str, Any], by: str = "cliente") -> int:
     """Apaga a conta (pelo próprio cliente ou pelo Admin): sessões, downloads e
     pedidos não pagos com os arquivos. Pedidos pagos ficam (obrigação fiscal)."""
     with db() as con:
@@ -2265,6 +2267,7 @@ def delete_customer_account(customer: dict[str, Any]) -> int:
         # As solicitações LGPD ficam (comprovam o atendimento), sem o vínculo com a conta.
         con.execute("UPDATE privacy_requests SET customer_id=NULL WHERE customer_id=?", (customer["id"],))
         con.execute("DELETE FROM customers WHERE id=?", (customer["id"],))
+        con.execute("INSERT INTO account_deletions (created_at, deleted_by) VALUES(?,?)", (time.time(), by))
     for o in unpaid:
         remove_order_files(o)
     for item in cart:
@@ -3932,6 +3935,14 @@ def _money_num(v: Any, what: str = "valores") -> float:
     return round(x, 2)
 
 
+@app.put("/api/admin/goal", dependencies=[Depends(require_admin)])
+def admin_save_goal(payload: dict[str, Any]) -> dict[str, Any]:
+    """Meta de receita do mês, mostrada no Painel. Zero tira a meta."""
+    goal = _money_num(payload.get("month", 0), "meta")
+    set_setting("monthly_goal", str(goal))
+    return {"ok": True, "month": goal}
+
+
 @app.put("/api/admin/costs", dependencies=[Depends(require_admin)])
 def admin_save_costs(payload: dict[str, Any]) -> dict[str, Any]:
     costs = {k: _money_num(payload.get(k, DEFAULT_COSTS[k]), "custos") for k in DEFAULT_COSTS}
@@ -4008,7 +4019,7 @@ def admin_delete_customer(customer_id: str) -> dict[str, Any]:
         row = con.execute("SELECT * FROM customers WHERE id=?", (customer_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Cliente não encontrado.")
-    return {"ok": True, "deleted_unpaid_orders": delete_customer_account(dict(row))}
+    return {"ok": True, "deleted_unpaid_orders": delete_customer_account(dict(row), "loja")}
 
 
 # ---------- Painel (Admin) ----------
@@ -4027,9 +4038,23 @@ def admin_dashboard(days: int = 30) -> dict[str, Any]:
         signups = [dict(r) for r in con.execute(
             f"SELECT {day_expr} AS day, COUNT(*) AS n FROM customers WHERE created_at >= ? GROUP BY 1",
             (since_ts,))]
+        deletions = [dict(r) for r in con.execute(
+            f"SELECT {day_expr} AS day, COUNT(*) AS n FROM account_deletions WHERE created_at >= ? GROUP BY 1",
+            (since_ts,))]
+        # Carrinhos com itens agora (fora a conta de teste do Admin): quem, quantos itens, valor e desde quando.
+        carts = [dict(r) for r in con.execute(
+            """SELECT customer_id, MAX(customer_name) AS name, MAX(customer_email) AS email,
+                      MAX(customer_whatsapp) AS whatsapp, COUNT(*) AS items, SUM(total) AS total,
+                      MIN(created_at) AS since, MAX(created_at) AS last
+               FROM cart_items WHERE customer_id NOT LIKE 'admin-%' GROUP BY customer_id ORDER BY MAX(created_at) DESC""")]
         orders = [dict(r) for r in con.execute(
-            f"""SELECT {day_expr} AS day, sale_type, payment_status, status, stage, total, data_json, payment_method
+            f"""SELECT {day_expr} AS day, created_at, sale_type, payment_status, status, stage, total, data_json, payment_method
                 FROM orders WHERE created_at >= ? AND COALESCE(payment_ref,'') != 'TESTE'""", (since_ts,))]
+        # Meta do mês: o que entrou (pago) desde o dia 1, no fuso da loja, fora os testes.
+        month_start = time.mktime(time.localtime()[:2] + (1, 0, 0, 0, 0, 0, -1))
+        month_revenue = con.execute(
+            """SELECT COALESCE(SUM(total),0) AS v FROM orders WHERE created_at >= ? AND payment_status='PAID'
+               AND COALESCE(payment_ref,'') != 'TESTE'""", (month_start,)).fetchone()["v"]
         totals = con.execute(
             """SELECT (SELECT COUNT(*) FROM customers) AS customers,
                       (SELECT COUNT(*) FROM customers WHERE premium_until > ?) AS premium_active,
@@ -4045,7 +4070,9 @@ def admin_dashboard(days: int = 30) -> dict[str, Any]:
             data = {}
         o["cost"] = order_cost(o, data, costs) if o["payment_status"] == "PAID" else 0
         out_orders.append(o)
-    return {"days": days, "since": since_day, "hits": hits, "signups": signups, "orders": out_orders,
+    return {"days": days, "since": since_day, "hits": hits, "signups": signups, "deletions": deletions,
+            "carts": carts, "orders": out_orders,
+            "goal": {"month": float(get_setting("monthly_goal") or 0), "revenue": round(float(month_revenue or 0), 2)},
             "totals": dict(totals), "costs_set": bool(costs.get("dtf_per_meter"))}
 
 

@@ -2157,7 +2157,7 @@ async function backupNow(){
   finally{ btn.disabled=false; }
 }
 /* ============ Admin: painel, pedidos, clientes, custos, artes, mockups ============ */
-const ADM={pane:'dash',days:30,group:'day',orders:[],customers:[],dash:null,filter:'ALL',libSel:null};
+const ADM={pane:'dash',days:7,group:'day',orders:[],customers:[],dash:null,filter:'ALL',libSel:null};
 const STAGES=[['PAGO','Pago'],['EM_ANALISE','Em análise'],['EM_FILA','Em fila'],['EM_IMPRESSAO','Em impressão'],['FINALIZADO','Finalizado'],['ENVIADO','Enviado']];
 const STAGE_LABEL=Object.fromEntries(STAGES);
 const ORDER_FILTERS=[['ALL','Todos'],['AGUARDANDO','Aguardando pagamento'],...STAGES,['PREMIUM','Premium'],['CANCELADO','Cancelados']];
@@ -2243,16 +2243,17 @@ function periodLabel(k,group){
 }
 function renderDashboard(){
   const D=ADM.dash, g=ADM.group, rows={};
-  const R=k=>rows[k]||(rows[k]={visits:0,signups:0,premium:0,orders:0,paid:0,revenue:0,cost:0});
+  const R=k=>rows[k]||(rows[k]={visits:0,signups:0,deleted:0,premium:0,orders:0,paid:0,done:0,revenue:0,cost:0});
   for(let t=Date.now()-(D.days-1)*864e5;t<=Date.now()+1;t+=864e5) R(periodKey(localDay(t),g));
   // "visit" = abriu o site (1 por aba). Antes dele existir, conta a página inicial.
   const hasVisit=D.hits.some(h=>h.page==='visit');
   D.hits.forEach(h=>{ if(h.page===(hasVisit?'visit':'home')) R(periodKey(h.day,g)).visits+=h.hits; });
   D.signups.forEach(s=>{ R(periodKey(s.day,g)).signups+=s.n; });
+  (D.deletions||[]).forEach(s=>{ R(periodKey(s.day,g)).deleted+=s.n; });
   D.orders.forEach(o=>{
     const x=R(periodKey(o.day,g)), paid=o.payment_status==='PAID';
     if(o.sale_type==='PREMIUM_SUB'){ if(paid) x.premium++; }
-    else { x.orders++; if(paid) x.paid++; }
+    else { x.orders++; if(paid) x.paid++; if(['FINALIZADO','ENVIADO'].includes(o.stage)) x.done++; }
     if(paid){ x.revenue+=Number(o.total)||0; x.cost+=Number(o.cost)||0; }
   });
   const keys=Object.keys(rows).sort(), sum=k=>keys.reduce((a,x)=>a+rows[x][k],0);
@@ -2260,16 +2261,46 @@ function renderDashboard(){
   const T=D.totals||{};
   $('#dashCostsHint').hidden=!!D.costs_set;
   const card=(label,value,sub='',cls='')=>`<div class="adm-kpi ${cls}"><span>${label}</span><b>${value}</b>${sub?`<small>${sub}</small>`:''}</div>`;
-  $('#dashCards').innerHTML=[
-    card('Visitas',visits.toLocaleString('pt-BR'),'pessoas que abriram o site'),
-    card('Contas criadas',sum('signups'),`${T.customers||0} no total`),
-    card('Viraram premium',sum('premium'),`${T.premium_active||0} premium ativos`),
-    card('Pedidos feitos',sum('orders'),`${paid} pagos · conversão ${pct(paid,visits)}`),
-    card('Receita',money(revenue),`ticket médio ${paid?money(revenue/(paid+sum('premium'))):'–'}`,'money'),
-    card('Custo',money(cost),D.costs_set?'pela aba Custos':'preencha a aba Custos','cost'),
-    card('Lucro',money(profit),`margem ${pct(profit,revenue)}`,profit>=0?'profit':'loss'),
-    card('Em produção agora',T.in_production||0,'pagos e não finalizados'),
-  ].join('');
+  // Meta do mês: o que entrou desde o dia 1 contra a meta que o Admin define (independe do período escolhido).
+  const G=D.goal||{month:0,revenue:0}, goalPct=G.month?Math.round(G.revenue/G.month*100):0;
+  const goalCard=`<div class="adm-kpi goal"><span>Meta do mês</span>
+      <b>${G.month?`${goalPct}%`:'–'}</b>
+      ${G.month?`<div class="adm-goal-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(goalPct,100)}"><i style="width:${Math.min(goalPct,100)}%"></i></div>`:''}
+      <small>${G.month?`${money(G.revenue)} de ${money(G.month)}`:`${money(G.revenue)} no mês, sem meta`}</small>
+      <button type="button" class="plink" data-set-goal>${G.month?'Mudar meta':'Definir meta'}</button></div>`;
+  const carts=D.carts||[], cartItems=carts.reduce((a,c)=>a+c.items,0), cartTotal=carts.reduce((a,c)=>a+Number(c.total||0),0);
+  const waiting=D.orders.filter(o=>o.sale_type!=='PREMIUM_SUB'&&o.payment_status!=='PAID'&&o.status!=='CANCELADO').length;
+  const row=(title,cards)=>`<h3 class="adm-cards-title">${title}</h3><div class="adm-cards adm-cards4">${cards.join('')}</div>`;
+  $('#dashCards').innerHTML=
+    row('Público',[
+      card('Visitas',visits.toLocaleString('pt-BR'),'pessoas que abriram o site'),
+      card('Contas criadas',sum('signups'),`${T.customers||0} no total`),
+      card('Contas Premium',T.premium_active||0,`${sum('premium')} ${sum('premium')===1?'nova':'novas'} no período`),
+      card('Contas excluídas',sum('deleted'),'pelo cliente ou pela loja'),
+    ])+
+    row('Financeiro',[
+      goalCard,
+      card('Receita',money(revenue),`ticket médio ${paid?money(revenue/(paid+sum('premium'))):'–'}`,'money'),
+      card('Custo',money(cost),D.costs_set?'pela aba Custos':'preencha a aba Custos','cost'),
+      card('Lucro',money(profit),`margem ${pct(profit,revenue)}`,profit>=0?'profit':'loss'),
+    ])+
+    row('Pedidos',[
+      card('Pedidos iniciados',sum('orders'),`${paid} pagos · ${waiting} aguardando · conversão ${pct(paid,visits)}`),
+      `<button type="button" class="adm-kpi adm-kpi-btn" data-goto-carts${carts.length?'':' disabled'}><span>No carrinho</span><b>${carts.length}</b>
+        <small>${carts.length?`${carts.length===1?'cliente':'clientes'} · ${cartItems} ${cartItems===1?'item':'itens'} · ${money(cartTotal)}${carts.length?' · ver quem':''}`:'nenhum carrinho aberto'}</small></button>`,
+      card('Em processo',T.in_production||0,'pagos e ainda não finalizados'),
+      card('Finalizados',sum('done'),'finalizados ou enviados no período'),
+    ]);
+  $('#dashCards [data-set-goal]').onclick=setMonthlyGoal;
+  const goCarts=$('#dashCards [data-goto-carts]'); if(goCarts) goCarts.onclick=()=>$('#dashCarts').scrollIntoView({behavior:'smooth',block:'start'});
+  $('#dashCarts').hidden=!carts.length;
+  const wa=p=>{const d=String(p||'').replace(/\D/g,'');return d?`https://wa.me/${d.length<=11?'55'+d:d}`:''};
+  $('#dashCartsTable').innerHTML=carts.length?`<table class="adm-table"><thead><tr><th>Cliente</th><th>Itens</th>${ADM.money?'<th>Valor</th>':''}<th>No carrinho desde</th><th>Último item</th><th></th></tr></thead><tbody>
+    ${carts.map(c=>`<tr><td><b>${esc(c.name||'')}</b><small>${esc(c.email||'')}</small></td><td>${c.items}</td>${ADM.money?`<td>${money(c.total)}</td>`:''}
+      <td>${new Date(c.since*1000).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}</td>
+      <td>${new Date(c.last*1000).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}</td>
+      <td>${wa(c.whatsapp)?`<a class="adm-btn sm" href="${wa(c.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>`:''}</td></tr>`).join('')}
+    </tbody></table>`:'';
   const labels=keys.map(k=>periodLabel(k,g));
   barChart($('#dashChartMoney'),labels,[
     {name:'Receita',color:'#9b59b6',values:keys.map(k=>rows[k].revenue)},
@@ -2280,9 +2311,19 @@ function renderDashboard(){
     {name:'Contas novas',color:'#c39bd3',values:keys.map(k=>rows[k].signups)}],v=>String(Math.round(v)));
   renderDashStages();
   const list=[...keys].reverse().filter(k=>Object.values(rows[k]).some(Boolean));
-  $('#dashTable').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>${{day:'Dia',week:'Semana',month:'Mês'}[g]}</th><th>Visitas</th><th>Contas</th><th>Premium</th><th>Pedidos</th><th>Pagos</th><th>Receita</th><th>Custo</th><th>Lucro</th></tr></thead><tbody>
-    ${list.map(k=>{const x=rows[k];return `<tr><td><b>${periodLabel(k,g)}</b></td><td>${x.visits}</td><td>${x.signups}</td><td>${x.premium}</td><td>${x.orders}</td><td>${x.paid}</td><td>${money(x.revenue)}</td><td>${money(x.cost)}</td><td class="${x.revenue-x.cost<0?'neg':''}">${money(x.revenue-x.cost)}</td></tr>`}).join('')}
+  $('#dashTable').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>${{day:'Dia',week:'Semana',month:'Mês'}[g]}</th><th>Visitas</th><th>Contas</th><th>Excluídas</th><th>Premium</th><th>Pedidos</th><th>Pagos</th><th>Receita</th><th>Custo</th><th>Lucro</th></tr></thead><tbody>
+    ${list.map(k=>{const x=rows[k];return `<tr><td><b>${periodLabel(k,g)}</b></td><td>${x.visits}</td><td>${x.signups}</td><td>${x.deleted}</td><td>${x.premium}</td><td>${x.orders}</td><td>${x.paid}</td><td>${money(x.revenue)}</td><td>${money(x.cost)}</td><td class="${x.revenue-x.cost<0?'neg':''}">${money(x.revenue-x.cost)}</td></tr>`}).join('')}
     </tbody></table>`:'<p class="adm-empty">Sem movimento no período.</p>';
+}
+async function setMonthlyGoal(){
+  const cur=ADM.dash?.goal?.month||0;
+  const v=prompt('Meta de receita do mês (R$). Deixe 0 para tirar a meta.',cur?String(cur).replace('.',','):'');
+  if(v===null) return;
+  // Aceita 1500, 1.500 ou 1.500,00
+  const num=/,/.test(v)?v.replace(/\./g,'').replace(',','.'):v.replace(/\.(?=\d{3}(\D|$))/g,'');
+  try{ await admFetch('/api/admin/goal',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({month:num.trim()||'0'})});
+    await loadDashboard(); }
+  catch(e){ alert(e.message); }
 }
 function renderDashStages(){
   const count={}; ADM.orders.forEach(o=>{const k=orderStageKey(o); count[k]=(count[k]||0)+1;});

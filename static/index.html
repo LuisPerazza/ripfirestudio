@@ -6,7 +6,7 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=83">
+  <link rel="stylesheet" href="/static/styles.css?v=84">
   <link rel="stylesheet" href="/static/dark.css?v=26">
   <script src="/static/theme.js?v=1"></script>
 </head>
@@ -345,15 +345,19 @@
       <section class="adm-pane" data-pane="dash">
         <div class="adm-toolbar">
           <div class="adm-seg" role="group" aria-label="Período">
-            <button type="button" data-days="7">7 dias</button><button type="button" data-days="30" class="on">30 dias</button>
-            <button type="button" data-days="90">90 dias</button><button type="button" data-days="365">12 meses</button>
+            <button type="button" data-days="1">1 dia</button><button type="button" data-days="7" class="on">7 dias</button>
+            <button type="button" data-days="15">15 dias</button><button type="button" data-days="90">3 meses</button>
+            <button type="button" data-days="180">6 meses</button><button type="button" data-days="270">9 meses</button>
+            <button type="button" data-days="365">12 meses</button>
           </div>
           <div class="adm-seg" role="group" aria-label="Agrupar por">
             <button type="button" data-group="day" class="on">Dia</button><button type="button" data-group="week">Semana</button><button type="button" data-group="month">Mês</button>
           </div>
         </div>
         <div id="dashCostsHint" class="adm-hint" hidden>Preencha a aba <b>Custos</b> para ver o custo e o lucro de verdade.</div>
-        <div id="dashCards" class="adm-cards"></div>
+        <div id="dashCards"></div>
+        <div id="dashCarts" class="adm-card" hidden><h3>Carrinhos abertos</h3><div id="dashCartsTable" class="adm-table-wrap"></div>
+          <p class="adm-note">Clientes com itens no carrinho que ainda não finalizaram. Os itens ficam guardados por 15 dias.</p></div>
         <div class="adm-two">
           <div class="adm-card"><h3>Receita, custo e lucro</h3><div id="dashChartMoney" class="adm-chart"></div></div>
           <div class="adm-card"><h3>Visitas e contas novas</h3><div id="dashChartPeople" class="adm-chart"></div></div>
@@ -700,7 +704,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=89"></script>
+<script src="/static/app.js?v=90"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>
