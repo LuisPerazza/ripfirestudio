@@ -860,3 +860,12 @@ html[data-theme="dark"] .adm-cust-head p{color:#a8a8b0}
 .cookie-actions button{padding:7px 12px;font-size:12px;border-radius:8px;margin:0}
 @media (max-width:640px){.cookie-banner{padding:10px 12px}.cookie-actions button{padding:8px 6px}}
 .cookie-text a{white-space:nowrap}
+
+/* Aviso de cookies em faixa única e pequena */
+.cookie-banner{max-width:600px;padding:6px 6px 6px 14px;gap:10px;border-radius:10px;align-items:center;flex-wrap:nowrap}
+.cookie-text{flex:1 1 auto;font-size:12px;min-width:0}
+.cookie-actions{gap:4px;flex-wrap:nowrap;flex:none}
+.cookie-actions button{padding:5px 10px;font-size:11px;border-radius:6px;letter-spacing:.3px}
+.cookie-banner:has(.cookie-details:not([hidden])){flex-wrap:wrap;max-width:760px;padding:12px 14px}
+@media (max-width:640px){.cookie-banner{left:8px;right:8px;bottom:8px;flex-wrap:wrap;padding:8px 10px;gap:6px}
+  .cookie-text{flex-basis:100%}.cookie-actions{width:100%}.cookie-actions button{flex:1;padding:6px 4px}}
