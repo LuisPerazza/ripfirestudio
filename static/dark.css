@@ -10,7 +10,7 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) body.is-editor .topbar{background:transparent}
 :where(html[data-theme="dark"]) body.is-editor .nav-btn{color:#fff}
 :where(html[data-theme="dark"]) body.is-editor .site-footer{background:transparent}
-:where(html[data-theme="dark"]) body.is-digital{background-image:url(/static/img/digital-bg.png?v=2);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
+:where(html[data-theme="dark"]) body.is-digital{background-image:url(/static/img/digital-bg.png);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
 :where(html[data-theme="dark"]) body.is-digital .topbar{background:transparent}
 :where(html[data-theme="dark"]) body.is-digital .nav-btn{color:#fff}
 :where(html[data-theme="dark"]) body.is-digital .site-footer{background:transparent}
@@ -130,6 +130,11 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) .limit-label{background:#e23c3c;color:#fff}
 :where(html[data-theme="dark"]) body.is-digital{background-color:var(--bg);background-image:url(/static/img/digital-bg.png?v=2);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
 :where(html[data-theme="dark"]) body.is-digital .topbar{background:transparent}
+:where(html[data-theme="dark"]) body.is-digital .lib-title{color:#fff}
+:where(html[data-theme="dark"]) body.is-digital .lib-head p,:where(html[data-theme="dark"]) body.is-digital .lib-crumb,:where(html[data-theme="dark"]) body.is-digital .lib-tools .lib-field span,:where(html[data-theme="dark"]) body.is-digital .lib-back{color:#e6e6e6}
+:where(html[data-theme="dark"]) body.is-digital .lib-premium{background:#1d1620}
+:where(html[data-theme="dark"]) body.is-digital .lib-tools .lib-field span,:where(html[data-theme="dark"]) body.is-digital .lib-back{color:#fff}
+:where(html[data-theme="dark"]) body.is-digital .lib-side.on{background:#f6eefa}
 :where(html[data-theme="dark"]) #digital.active{color:#ececef}
 :where(html[data-theme="dark"]) .lib-premium{border:1px solid rgba(155,89,182,.45);background:linear-gradient(135deg,rgba(155,89,182,.16),rgba(155,89,182,.04));color:#c8c8ce}
 :where(html[data-theme="dark"]) .lib-premium b{color:#ececef}
@@ -442,6 +447,45 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) #profile .btn-line.on-dark{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
 :where(html[data-theme="dark"]) #profile .btn-line.on-dark:hover{border-color:#1c1c1f;color:#fff;background:rgba(255,255,255,.08)}
 :where(html[data-theme="dark"]) .price-card #priceNote{color:#e9c8ff}
+:where(html[data-theme="dark"]) .adm-pill.st-TESTE{background:#fff3cd;color:#7a5a00}
+:where(html[data-theme="dark"]) body.is-cart{background-color:var(--bg);background-image:url(/static/img/cart-bg.png?v=1);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
+:where(html[data-theme="dark"]) body.is-cart .topbar{background:transparent}
+:where(html[data-theme="dark"]) body.is-cart .nav-btn,:where(html[data-theme="dark"]) body.is-cart .nav-account{color:#fff}
+:where(html[data-theme="dark"]) .cart-page .ppanel-head h1{color:#fff}
+:where(html[data-theme="dark"]) body.is-cart .cart-page>.ppanel-head .plink{color:#fff;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.35)}
+:where(html[data-theme="dark"]) body.is-cart .cart-page>.ppanel-head .plink:hover{background:rgba(0,0,0,.6)}
+:where(html[data-theme="dark"]) .cart-page #cartNotice:not(:empty){background:var(--paper);box-shadow:0 4px 14px rgba(0,0,0,.18)}
+:where(html[data-theme="dark"]) .cart-item{background:var(--paper);box-shadow:0 6px 20px rgba(0,0,0,.22)}
+:where(html[data-theme="dark"]) .cart-lines{color:var(--muted)}
+:where(html[data-theme="dark"]) .cart-up-bar{background:rgba(0,0,0,.1)}
+:where(html[data-theme="dark"]) .cart-up-bar span{background:linear-gradient(90deg,#8e44ad,#c06bd6)}
+:where(html[data-theme="dark"]) .cart-up-msg{color:var(--muted)}
+:where(html[data-theme="dark"]) .cart-up-msg.error{color:#c0392b}
+:where(html[data-theme="dark"]) .cart-uploading.failed{outline:2px solid rgba(192,57,43,.5)}
+:where(html[data-theme="dark"]) .cart-footer{background:var(--paper);border:1px solid var(--line);box-shadow:0 6px 20px rgba(0,0,0,.22)}
+:where(html[data-theme="dark"]) .cart-row{color:var(--muted)}
+:where(html[data-theme="dark"]) .cart-total{border-top:1px solid var(--line)}
+:where(html[data-theme="dark"]) #cartItems .p-empty{background:var(--paper);border-color:var(--line);box-shadow:0 6px 20px rgba(0,0,0,.22)}
+:where(html[data-theme="dark"]) .nav-cart-count{background:var(--accent);color:#fff}
+:where(html[data-theme="dark"]) .adm-cards-title{color:#a8a8b0}
+:where(html[data-theme="dark"]) .adm-kpi-btn{color:inherit}
+:where(html[data-theme="dark"]) .adm-kpi-btn:hover:not(:disabled){border-color:var(--accent)}
+:where(html[data-theme="dark"]) .adm-kpi.goal b{color:var(--accent-dark)}
+:where(html[data-theme="dark"]) .adm-goal-bar{background:rgba(0,0,0,.12)}
+:where(html[data-theme="dark"]) .adm-goal-bar i{background:var(--accent)}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-cards-title{color:#a8a8b0}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-goal-bar{background:rgba(255,255,255,.12)}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-kpi-btn{background:#202023;border:1px solid #34343a}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-kpi-btn:hover:not(:disabled){border-color:var(--accent)}
+:where(html[data-theme="dark"]) .adm-cust-head p{color:#a8a8b0}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-cust-head p{color:#a8a8b0}
+:where(html[data-theme="dark"]) .cookie-text p b{color:#fff}
+:where(html[data-theme="dark"]) .adm-pill.st-INTERNO{background:#e3f1ff;color:#0b4f8a}
+:where(html[data-theme="dark"])[data-theme="dark"] .adm-pill.st-INTERNO{background:#12304d;color:#9ccbff}
+:where(html[data-theme="dark"]) .gang-drop-clear{border:1px solid var(--line);background:#1c1c1f;color:#ff8a80;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+:where(html[data-theme="dark"]) .gang-drop-clear:hover{background:#fbeceb;border-color:#b3261e}
+:where(html[data-theme="dark"])[data-theme="dark"] .gang-drop-clear{background:#232326;border-color:#3a3a40;color:#ff8a80}
+:where(html[data-theme="dark"])[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}
 /* Ajustes à mão do tema escuro (o gerador cola isto no fim do dark.css). */
 /* Biblioteca: no escuro os botões de baixar/aplicar ficam brancos, como sempre foram. */
 html[data-theme="dark"] .lib-apply,html[data-theme="dark"] .lib-dl{background:#fff;color:#111}
@@ -459,11 +503,9 @@ html[data-theme="dark"] .p-empty-shirt .pe-dark{display:block}
 html[data-theme="dark"] .p-empty{background:#1b1820;border-color:#4a3a58}
 html[data-theme="dark"] .btn-line.on-dark:hover,html[data-theme="dark"] #profile .btn-line.on-dark:hover{border-color:#fff;color:#fff}
 html[data-theme="dark"] #profile .btn-line.on-dark{background:transparent;color:#fff}
-
 /* Artes digitais sobre a imagem de fundo: faixa do premium e lado selecionado sólidos */
-:where(html[data-theme="dark"]) body.is-digital .lib-premium{background:#241c29}
-:where(html[data-theme="dark"]) body.is-digital .lib-side.on{background:#2a2130}
-
-/* Carrinho com a imagem de fundo: topo transparente e menu branco, como nas outras abas com foto */
-:where(html[data-theme="dark"]) body.is-cart .topbar{background:transparent}
-:where(html[data-theme="dark"]) body.is-cart .nav-btn,:where(html[data-theme="dark"]) body.is-cart .nav-account{color:#fff}
+html[data-theme="dark"] body.is-digital .lib-premium{background:#241c29}
+html[data-theme="dark"] body.is-digital .lib-side.on{background:#2a2130}
+/* Carrinho com a imagem de fundo: topo transparente e menu branco */
+html[data-theme="dark"] body.is-cart .topbar{background:transparent}
+html[data-theme="dark"] body.is-cart .nav-btn,html[data-theme="dark"] body.is-cart .nav-account{color:#fff}

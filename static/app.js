@@ -1330,7 +1330,21 @@ async function pngWithDpi(blob,dpi){
 // Cria o pedido. files: [[campo, blob, nome do arquivo], ...]. Com o Supabase
 // (CONFIG.direct_upload) as artes vão direto do navegador pro Storage, sem
 // passar pelo servidor do site, e o pedido leva só o token do envio.
-async function sendOrder(data,files,statusSel){
+// PUT direto pro Storage com progresso (o fetch não informa o quanto já subiu).
+function putWithProgress(url,blob,onProgress){
+  return new Promise(res=>{
+    const x=new XMLHttpRequest();
+    x.open('PUT',url);
+    x.setRequestHeader('Content-Type',blob.type||'application/octet-stream');
+    x.setRequestHeader('x-upsert','true');
+    x.upload.onprogress=e=>onProgress(e.loaded);
+    x.onload=()=>res({status:x.status,ok:x.status>=200&&x.status<300});
+    x.onerror=x.onabort=x.ontimeout=()=>res(null);
+    x.send(blob);
+  });
+}
+// report(mensagem, fração 0..1 do envio) mostra o andamento no card do carrinho.
+async function sendOrder(data,files,report){
   const fd=new FormData();
   fd.append('order_json',JSON.stringify(data));
   fd.append('cart','1'); // vira item do carrinho; o pedido nasce no Finalizar e pagar
@@ -1342,19 +1356,26 @@ async function sendOrder(data,files,statusSel){
       body:JSON.stringify({files:ready.map(([field,blob,name])=>({field,size:blob.size,ext:ext(name)}))})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok) return {r,d};
-    let sent=0;
-    const total=ready.reduce((a,[,b])=>a+b.size,0), mb=b=>(b/1048576).toFixed(1).replace('.',',');
-    for(const [field,blob] of ready){
-      stat(statusSel,`Enviando arte... ${mb(sent)} de ${mb(total)} MB`,true);
-      const up=await fetch(d.urls[field],{method:'PUT',headers:{'Content-Type':blob.type||'application/octet-stream','x-upsert':'true'},body:blob})
-        .catch(()=>null);
-      if(up&&up.status===413) throw new Error('O arquivo da arte ficou grande demais para enviar. Diminua a chapa (ou divida em dois pedidos) e tente de novo.');
-      if(!up||!up.ok) throw new Error('Não foi possível enviar a arte. Confira sua internet e tente de novo.');
-      sent+=blob.size;
-    }
-    stat(statusSel,'Adicionando ao carrinho...',true);
+    const total=ready.reduce((a,[,b])=>a+b.size,0)||1, mb=b=>(b/1048576).toFixed(1).replace('.',',');
+    const done=new Array(ready.length).fill(0);
+    const show=()=>{const sent=done.reduce((a,b)=>a+b,0); report(`Enviando artes... ${mb(sent)} de ${mb(total)} MB`,sent/total);};
+    show();
+    // Até 3 arquivos ao mesmo tempo: a chapa grande sobe junto com as artes separadas.
+    let next=0;
+    const worker=async()=>{
+      while(next<ready.length){
+        const i=next++, [field,blob]=ready[i];
+        const up=await putWithProgress(d.urls[field],blob,n=>{done[i]=n;show();});
+        if(up&&up.status===413) throw new Error('O arquivo da arte ficou grande demais para enviar. Diminua a chapa (ou divida em dois pedidos) e tente de novo.');
+        if(!up||!up.ok) throw new Error('Não foi possível enviar a arte. Confira sua internet e tente de novo.');
+        done[i]=blob.size; show();
+      }
+    };
+    await Promise.all([worker(),worker(),worker()]);
+    report('Adicionando ao carrinho...',1);
     fd.append('upload_token',d.token);
   }else{
+    report('Enviando artes...',null);
     files.forEach(([field,blob,name])=>fd.append(field,blob,name));
   }
   const r=await fetch('/api/orders',{method:'POST',headers:buyerHeaders(),body:fd});
@@ -1408,14 +1429,50 @@ async function refreshCartCount(){
   try{ const r=await fetch('/api/cart',{headers:buyerHeaders()}); if(!r.ok) return setCartCount(0);
     cartData=await r.json(); setCartCount(cartData.items.length); }catch{}
 }
-function addedToCart(d,statusSel){
-  setCartCount(d.count||0);
-  const e=$(statusSel);
-  e.className='success';
-  e.innerHTML=`Adicionado ao carrinho (${money(d.total)}). <button type="button" class="plink" data-open-cart>Ver carrinho (${d.count}) →</button>
-    <br><small>Quer mais? Monte outra camiseta ou chapa e adicione também.</small>`;
-  e.querySelector('[data-open-cart]').onclick=()=>tab('cart');
+/* Envio em andamento: o editor prepara a arte e já abre o carrinho; o envio
+   (a parte demorada) aparece lá, num card com a barra de progresso. */
+let cartUploads=[], cartUpSeq=0;
+function cartUploadHtml(j){
+  const pct=j.frac==null?null:Math.round(j.frac*100);
+  return `<article class="p-order cart-item cart-uploading${j.error?' failed':''}" data-cart-up="${j.id}">
+    <div class="o-thumb">${j.thumb?`<img src="${j.thumb}" alt="">`:orderIcon({sale_type:j.type})}</div>
+    <div><div class="o-title">${esc(j.label)}</div><div class="o-meta">${esc(j.meta)}</div>
+      ${j.error?`<p class="cart-up-msg error">${esc(j.error)}</p>`
+        :`<div class="cart-up-bar"><span style="width:${pct==null?100:pct}%" class="${pct==null?'busy':''}"></span></div>
+          <p class="cart-up-msg">${esc(j.msg)}${pct==null?'':` · ${pct}%`}</p>`}</div>
+    <div class="o-right"><div class="o-total">${money(j.total)}</div>
+      ${j.error?`<button type="button" class="plink danger" data-cart-up-close="${j.id}">Fechar</button>`:''}</div>
+  </article>`;
 }
+function paintCartUpload(j){
+  const el=$(`[data-cart-up="${j.id}"]`);
+  if(!el) return;
+  if(!j.error&&el.querySelector('.cart-up-bar')){
+    const pct=j.frac==null?null:Math.round(j.frac*100), bar=el.querySelector('.cart-up-bar span');
+    bar.style.width=(pct==null?100:pct)+'%'; bar.classList.toggle('busy',pct==null);
+    el.querySelector('.cart-up-msg').textContent=j.msg+(pct==null?'':` · ${pct}%`);
+  }else{ el.outerHTML=cartUploadHtml(j); bindCartUploads(); }
+}
+function bindCartUploads(){
+  $$('[data-cart-up-close]').forEach(b=>b.onclick=()=>{cartUploads=cartUploads.filter(j=>String(j.id)!==b.dataset.cartUpClose);renderCart();});
+}
+// run(report) prepara/envia e devolve a resposta do /api/orders.
+function startCartUpload(info,run){
+  const job={id:++cartUpSeq,...info,msg:'Preparando o envio...',frac:null,error:''};
+  cartUploads.push(job);
+  tab('cart');
+  const report=(msg,frac)=>{job.msg=msg;job.frac=frac;paintCartUpload(job);};
+  run(report).then(async({r,d})=>{
+    if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } }
+    if(!r.ok) throw new Error(orderError(r,d));
+    cartUploads=cartUploads.filter(j=>j!==job);
+    setCartCount(d.count||0);
+    if($('#cart').classList.contains('active')){ await loadCart(); stat("#cartNotice",`Pronto: ${info.label} está no carrinho.`,true); }
+    else refreshCartCount();
+  }).catch(e=>{ job.error=e.message||'Não foi possível enviar.'; paintCartUpload(job); });
+}
+// Fechar a página no meio do envio perde o item.
+window.addEventListener('beforeunload',e=>{ if(cartUploads.some(j=>!j.error)){ e.preventDefault(); e.returnValue=''; } });
 async function loadCart(){
   if(!currentCustomer&&!adminBuyer()){
     $('#cartItems').innerHTML=`<div class="p-empty"><b>Entre na sua conta para ver o carrinho</b>
@@ -1438,11 +1495,14 @@ function renderCart(){
   const d=cartData||{items:[],total:0};
   setCartCount(d.items.length);
   $('#cartFooter').hidden=!d.items.length;
+  const sending=cartUploads.some(j=>!j.error);
+  $('#cartCheckout').disabled=sending;
+  $('#cartCheckout').textContent=sending?'Aguarde o envio das artes...':'Finalizar e pagar';
   $('#cartTotal').textContent=money(d.total);
   $('#cartSubtotalLabel').textContent=`${d.items.length} ${d.items.length===1?'item':'itens'}`;
   $('#cartSubtotal').textContent=money(d.total);
   $('#cartKeepNote').textContent=d.items.length?`Os itens ficam guardados por ${d.keep_days||15} dias. O pagamento é um só, pelo Mercado Pago, e todos os itens entram juntos na produção.`:'';
-  $('#cartItems').innerHTML=d.items.map(o=>{
+  $('#cartItems').innerHTML=cartUploads.map(cartUploadHtml).join('')+d.items.map(o=>{
     const lines=[];
     if(o.sale_type==='DTF_ONLY') o.sources.forEach(s=>lines.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
     else Object.entries(o.art_sizes||{}).forEach(([s,a])=>lines.push(`${SIDE_NAMES[s]}: ${fmtCm(a.w)} × ${fmtCm(a.h)} cm`));
@@ -1454,9 +1514,10 @@ function renderCart(){
       <div class="o-right"><div class="o-total">${money(o.total)}</div>
         <button type="button" class="plink danger" data-cart-remove="${o.id}">Remover</button></div>
     </article>`;
-  }).join('')||`<div class="p-empty"><b>Seu carrinho está vazio</b>
+  }).join('')||(cartUploads.length?'':`<div class="p-empty"><b>Seu carrinho está vazio</b>
       <span>Monte uma camiseta ou uma chapa de DTF e toque em "Adicionar ao carrinho".</span>
-      <button type="button" class="btn-grad" data-go-editor>Personalizar agora</button></div>`;
+      <button type="button" class="btn-grad" data-go-editor>Personalizar agora</button></div>`);
+  bindCartUploads();
   $$('#cartItems [data-go-editor]').forEach(b=>b.onclick=()=>tab('editor'));
   $$('#cartItems [data-cart-remove]').forEach(b=>b.onclick=async()=>{
     if(!confirm('Tirar este item do carrinho? A arte dele é apagada.')) return;
@@ -1563,10 +1624,10 @@ async function createOrder(){
       placeFront&&['placement_front',placeFront,'posicao_frente.jpg'],
       placeBack&&['placement_back',placeBack,'posicao_costas.jpg'],
     ].filter(Boolean);
-    const {r,d}=await sendOrder(data,files,'#checkoutStatus');
-    if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } }
-    if(!r.ok)throw new Error(orderError(r,d));
-    addedToCart(d,'#checkoutStatus');
+    stat('#checkoutStatus','',true);
+    startCartUpload({label:ORDER_TYPES[type]||'Camiseta',type,total:data.total,
+      meta:type==='DTF_ONLY'?'Arte em DTF':`${chosenModel().name} · ${$('#shirtColor').value} · ${shirtQty()} ${shirtQty()===1?'peça':'peças'}`},
+      report=>sendOrder(data,files,report));
   }catch(e){ stat('#checkoutStatus',e.message,false); }
   finally{ btn.disabled=false; }
 }
@@ -3627,10 +3688,10 @@ async function createGangOrder(){
     };
     stat('#checkoutStatusGang','Separando as artes...',true);
     const originals=await gangOriginalFiles();
-    const {r,d}=await sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],'#checkoutStatusGang');
-    if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } }
-    if(!r.ok) throw new Error(orderError(r,d));
-    addedToCart(d,'#checkoutStatusGang');
+    stat('#checkoutStatusGang','',true);
+    startCartUpload({label:'Chapa de DTF',type:'DTF_ONLY',total:data.total,thumb:gangItems[0]?.img?.src||'',
+      meta:`${fmtCm(p.widthCm)} × ${fmtCm(p.heightCm)} cm · ${gangItems.length} ${gangItems.length===1?'imagem':'imagens'}`},
+      report=>sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],report));
   }catch(e){ stat('#checkoutStatusGang',e.message,false); }
   finally{ btn.disabled=false; }
 }

@@ -804,6 +804,13 @@ body.is-cart .cart-page>.ppanel-head .plink:hover{background:rgba(0,0,0,.6);text
 .cart-item .o-title{font-size:18px}
 .cart-lines{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
 .cart-lines li+li{margin-top:2px}
+.cart-up-bar{height:8px;border-radius:99px;background:rgba(0,0,0,.1);overflow:hidden;margin-top:10px}
+.cart-up-bar span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#8e44ad,#c06bd6);transition:width .3s}
+.cart-up-bar span.busy{animation:cartUpPulse 1.2s ease-in-out infinite}
+@keyframes cartUpPulse{50%{opacity:.45}}
+.cart-up-msg{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.cart-up-msg.error{color:#c0392b;font-weight:600}
+.cart-uploading.failed{outline:2px solid rgba(192,57,43,.5)}
 .cart-footer{position:sticky;top:20px;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:0 6px 20px rgba(0,0,0,.22)}
 .cart-footer h2{margin:0 0 14px;font-size:20px}
 .cart-row{display:flex;justify-content:space-between;gap:10px;font-size:14px;color:var(--muted);padding:6px 0}
