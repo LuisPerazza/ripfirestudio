@@ -784,16 +784,39 @@ dialog.placement-modal{width:min(980px,94vw)}
 #admClearCanceled{margin-left:auto}
 #admin .adm-money input:first-child{padding-left:12px}
 .adm-pill.st-TESTE{background:#fff3cd;color:#7a5a00;margin-left:4px}
-/* Carrinho */
-.cart-page{max-width:860px;margin:28px auto;padding:0 16px}
-.cart-page .ppanel-head h1{margin:0;font-family:'Barlow',Arial,sans-serif;font-size:30px;font-weight:800}
-.cart-page #cartNotice:not(:empty){margin-bottom:12px}
+/* Carrinho: fundo com a arte da Ripfire, itens à esquerda e resumo à direita */
+body.is-cart{background-color:var(--bg);background-image:url(/static/img/cart-bg.png?v=1);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
+body.is-cart .topbar{background:transparent}
+body.is-cart .nav-btn,body.is-cart .nav-account{color:#fff}
+body.is-cart .brand-logo,body.is-cart .theme-toggle{filter:drop-shadow(0 1px 4px rgba(0,0,0,.7))}
+.cart-page{max-width:1080px;margin:36px auto 56px;padding:0 20px}
+.cart-page>.ppanel-head{margin-bottom:18px}
+.cart-page .ppanel-head h1{margin:0;font-family:'Barlow',Arial,sans-serif;font-size:34px;font-weight:800;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.55)}
+body.is-cart .cart-page>.ppanel-head .plink{color:#fff;font-size:14px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:8px 16px}
+body.is-cart .cart-page>.ppanel-head .plink:hover{background:rgba(0,0,0,.6);text-decoration:none}
+.cart-page #cartNotice:not(:empty){margin-bottom:12px;background:var(--paper);border-radius:10px;padding:10px 14px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.cart-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
+.cart-layout:has(#cartFooter[hidden]){grid-template-columns:1fr}
+.cart-item{background:var(--paper);border-radius:14px;padding:16px;box-shadow:0 6px 20px rgba(0,0,0,.22);grid-template-columns:96px 1fr auto}
+.cart-item .o-thumb{width:96px;height:96px}
+.cart-item .o-thumb svg{width:74px;height:74px}
 .cart-item .o-thumb img{width:100%;height:100%;object-fit:cover}
-.cart-lines{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
-.cart-footer{margin-top:18px;border:1px solid var(--line);border-radius:14px;padding:16px}
-.cart-total{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;font-family:'Barlow',Arial,sans-serif;font-weight:700;font-size:18px}
-.cart-total b{font-size:26px}
-.cart-footer .small-note{margin:10px 0 0}
+.cart-item .o-title{font-size:18px}
+.cart-lines{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
+.cart-lines li+li{margin-top:2px}
+.cart-footer{position:sticky;top:20px;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:0 6px 20px rgba(0,0,0,.22)}
+.cart-footer h2{margin:0 0 14px;font-size:20px}
+.cart-row{display:flex;justify-content:space-between;gap:10px;font-size:14px;color:var(--muted);padding:6px 0}
+.cart-total{display:flex;justify-content:space-between;align-items:baseline;margin:10px 0 16px;padding-top:14px;border-top:1px solid var(--line);font-family:'Barlow',Arial,sans-serif;font-weight:700;font-size:18px}
+.cart-total b{font-size:28px}
+.cart-footer .primary{margin:0}
+.cart-footer .small-note{margin:12px 0 0;line-height:1.45}
+#cartItems .p-empty{background:var(--paper);border-style:solid;border-color:var(--line);box-shadow:0 6px 20px rgba(0,0,0,.22);padding:40px 20px}
+@media(max-width:860px){.cart-layout{grid-template-columns:1fr}.cart-footer{position:static}
+  .cart-page{margin-top:20px}.cart-page .ppanel-head h1{font-size:28px;white-space:nowrap}
+  .cart-page>.ppanel-head{flex-wrap:wrap}
+  body.is-cart .cart-page>.ppanel-head .plink{font-size:13px;padding:6px 12px;white-space:nowrap}
+  .cart-item{grid-template-columns:72px 1fr}.cart-item .o-thumb{width:72px;height:72px}}
 .nav-cart-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--accent);color:#fff;font-size:12px;line-height:1}
 .nav-cart-count[hidden]{display:none}
 #checkoutStatus .plink,#checkoutStatusGang .plink{font-size:14px}

@@ -34,6 +34,7 @@ function tab(id){
   document.body.classList.toggle('is-home',id==='home');
   document.body.classList.toggle('is-editor',id==='editor');
   document.body.classList.toggle('is-digital',id==='digital');
+  document.body.classList.toggle('is-cart',id==='cart');
   $('#navAccount').classList.toggle('current',id==='profile'||(id==='admin'&&!currentCustomer));
   if(id==='editor') positionPrintArea();
   if(id==='admin') enterAdmin();
@@ -1403,6 +1404,8 @@ function renderCart(){
   setCartCount(d.items.length);
   $('#cartFooter').hidden=!d.items.length;
   $('#cartTotal').textContent=money(d.total);
+  $('#cartSubtotalLabel').textContent=`${d.items.length} ${d.items.length===1?'item':'itens'}`;
+  $('#cartSubtotal').textContent=money(d.total);
   $('#cartKeepNote').textContent=d.items.length?`Os itens ficam guardados por ${d.keep_days||15} dias. O pagamento é um só, pelo Mercado Pago, e todos os itens entram juntos na produção.`:'';
   $('#cartItems').innerHTML=d.items.map(o=>{
     const lines=[];

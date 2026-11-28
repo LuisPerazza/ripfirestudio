@@ -463,3 +463,7 @@ html[data-theme="dark"] #profile .btn-line.on-dark{background:transparent;color:
 /* Artes digitais sobre a imagem de fundo: faixa do premium e lado selecionado sólidos */
 :where(html[data-theme="dark"]) body.is-digital .lib-premium{background:#241c29}
 :where(html[data-theme="dark"]) body.is-digital .lib-side.on{background:#2a2130}
+
+/* Carrinho com a imagem de fundo: topo transparente e menu branco, como nas outras abas com foto */
+:where(html[data-theme="dark"]) body.is-cart .topbar{background:transparent}
+:where(html[data-theme="dark"]) body.is-cart .nav-btn,:where(html[data-theme="dark"]) body.is-cart .nav-account{color:#fff}

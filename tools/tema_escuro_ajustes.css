@@ -18,3 +18,6 @@ html[data-theme="dark"] #profile .btn-line.on-dark{background:transparent;color:
 /* Artes digitais sobre a imagem de fundo: faixa do premium e lado selecionado sólidos */
 html[data-theme="dark"] body.is-digital .lib-premium{background:#241c29}
 html[data-theme="dark"] body.is-digital .lib-side.on{background:#2a2130}
+/* Carrinho com a imagem de fundo: topo transparente e menu branco */
+html[data-theme="dark"] body.is-cart .topbar{background:transparent}
+html[data-theme="dark"] body.is-cart .nav-btn,html[data-theme="dark"] body.is-cart .nav-account{color:#fff}
