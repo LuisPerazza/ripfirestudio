@@ -158,8 +158,15 @@ nav{align-items:center}
 .limit-label-h{top:50%;left:-12px;transform:translate(-50%,-50%) rotate(-90deg)}
 
 /* Biblioteca de artes: escura, em cartões (categoria -> subcategoria -> artes) */
-body.is-digital{background:var(--bg);background-image:none}
-body.is-digital .topbar{background:var(--dark)}
+body.is-digital{background-color:var(--bg);background-image:url(/static/img/digital-bg.png?v=2);background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed}
+body.is-digital .topbar{background:transparent}
+/* Textos que ficam direto sobre a imagem de fundo (os cartões continuam claros) */
+body.is-digital .lib-title{color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+body.is-digital .lib-head p,body.is-digital .lib-crumb,body.is-digital .lib-tools .lib-field span,body.is-digital .lib-back{color:#e6e6e6;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+/* Sobre a imagem, faixa do premium e lado selecionado ficam sólidos (o texto não some no fundo) */
+body.is-digital .lib-premium{background:#f4ecf8}
+body.is-digital .lib-tools .lib-field span,body.is-digital .lib-back{color:#fff;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 8px rgba(0,0,0,.8)}
+body.is-digital .lib-side.on{background:#f6eefa}
 #digital.active{max-width:1240px;margin:0 auto;color:#181818}
 .lib-premium{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid rgba(155,89,182,.45);background:linear-gradient(135deg,rgba(155,89,182,.16),rgba(155,89,182,.04));border-radius:16px;padding:14px 18px;margin-bottom:26px;font-size:14px;color:#4a4a50}
 .lib-premium b{color:#181818}

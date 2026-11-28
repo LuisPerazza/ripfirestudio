@@ -15,3 +15,6 @@ html[data-theme="dark"] .p-empty-shirt .pe-dark{display:block}
 html[data-theme="dark"] .p-empty{background:#1b1820;border-color:#4a3a58}
 html[data-theme="dark"] .btn-line.on-dark:hover,html[data-theme="dark"] #profile .btn-line.on-dark:hover{border-color:#fff;color:#fff}
 html[data-theme="dark"] #profile .btn-line.on-dark{background:transparent;color:#fff}
+/* Artes digitais sobre a imagem de fundo: faixa do premium e lado selecionado sólidos */
+html[data-theme="dark"] body.is-digital .lib-premium{background:#241c29}
+html[data-theme="dark"] body.is-digital .lib-side.on{background:#2a2130}
