@@ -777,3 +777,16 @@ dialog.placement-modal{width:min(980px,94vw)}
 #admClearCanceled{margin-left:auto}
 #admin .adm-money input:first-child{padding-left:12px}
 .adm-pill.st-TESTE{background:#fff3cd;color:#7a5a00;margin-left:4px}
+/* Carrinho */
+.cart-page{max-width:860px;margin:28px auto;padding:0 16px}
+.cart-page .ppanel-head h1{margin:0;font-family:'Barlow',Arial,sans-serif;font-size:30px;font-weight:800}
+.cart-page #cartNotice:not(:empty){margin-bottom:12px}
+.cart-item .o-thumb img{width:100%;height:100%;object-fit:cover}
+.cart-lines{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
+.cart-footer{margin-top:18px;border:1px solid var(--line);border-radius:14px;padding:16px}
+.cart-total{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;font-family:'Barlow',Arial,sans-serif;font-weight:700;font-size:18px}
+.cart-total b{font-size:26px}
+.cart-footer .small-note{margin:10px 0 0}
+.nav-cart-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--accent);color:#fff;font-size:12px;line-height:1}
+.nav-cart-count[hidden]{display:none}
+#checkoutStatus .plink,#checkoutStatusGang .plink{font-size:14px}

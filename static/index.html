@@ -6,7 +6,7 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=80">
+  <link rel="stylesheet" href="/static/styles.css?v=81">
   <link rel="stylesheet" href="/static/dark.css?v=24">
   <script src="/static/theme.js?v=1"></script>
 </head>
@@ -44,6 +44,7 @@
     <button class="nav-btn active" data-tab="home">Início</button>
     <button class="nav-btn" data-tab="editor">Personalizar</button>
     <button class="nav-btn" data-tab="digital">Artes digitais</button>
+    <button class="nav-btn nav-cart" data-tab="cart">Carrinho<span id="navCartCount" class="nav-cart-count" hidden>0</span></button>
     <button type="button" id="navAccount" class="nav-account"><span id="navAvatar" class="nav-avatar" hidden></span><span id="navAccountLabel">Entrar</span></button>
     <button class="nav-btn" data-tab="admin" hidden>Admin</button>
   </nav>
@@ -143,7 +144,7 @@
           <button type="button" id="openAuthShirt" class="full">Entrar / Cadastrar</button>
           <button type="button" id="logoutBtnShirt" class="full" hidden>Sair da conta</button>
         </div>
-        <button id="checkoutBtn" class="primary full">Criar pedido</button><div id="checkoutStatus" role="status" aria-live="polite"></div>
+        <button id="checkoutBtn" class="primary full">Adicionar ao carrinho</button><div id="checkoutStatus" role="status" aria-live="polite"></div>
       </section>
 
       <section class="panel gang-only" id="gangAddPanel" style="display:none">
@@ -222,7 +223,7 @@
           <button type="button" id="openAuthGang" class="full">Entrar / Cadastrar</button>
           <button type="button" id="logoutBtnGang" class="full" hidden>Sair da conta</button>
         </div>
-        <button id="checkoutBtnGang" class="primary full">Criar pedido</button><div id="checkoutStatusGang" role="status" aria-live="polite"></div>
+        <button id="checkoutBtnGang" class="primary full">Adicionar ao carrinho</button><div id="checkoutStatusGang" role="status" aria-live="polite"></div>
         <hr>
         <h2>Imagens (<span id="gangCount">0</span>)</h2>
         <div id="gangList" class="gang-list"></div>
@@ -233,6 +234,19 @@
   <section id="digital" class="tab">
     <div id="libraryPremium" class="lib-premium"></div>
     <div id="libraryView"></div>
+  </section>
+
+  <section id="cart" class="tab">
+    <div class="cart-page">
+      <div class="ppanel-head"><h1>Seu carrinho</h1><button type="button" class="plink" data-go-editor>+ Adicionar mais itens</button></div>
+      <div id="cartNotice" role="status" aria-live="polite"></div>
+      <div id="cartItems"></div>
+      <div id="cartFooter" class="cart-footer" hidden>
+        <div class="cart-total"><span>Total</span><b id="cartTotal"></b></div>
+        <button type="button" id="cartCheckout" class="primary full">Finalizar e pagar</button>
+        <p id="cartKeepNote" class="small-note"></p>
+      </div>
+    </div>
   </section>
 
   <section id="profile" class="tab">
@@ -682,7 +696,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=87"></script>
+<script src="/static/app.js?v=88"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

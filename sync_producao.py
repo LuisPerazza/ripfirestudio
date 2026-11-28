@@ -19,8 +19,9 @@ arquivo sai a 300 dpi, no tamanho real em cm; PDF continua em vetor.
 
 Camiseta (pronta ou DTF + camiseta) vai para a mesma pasta do cliente e do
 dia: a arte de cada lado por tamanho (o menor tamanho como o cliente montou,
-os maiores proporcionais à área de impressão de cada um), a chapa com todas
-as cópias, as fotos de posição, a ficha de produção em PDF e o txt.
+os maiores proporcionais à área de impressão de cada um), as fotos de posição,
+a ficha de produção em PDF e o txt. Camiseta não gera chapa: chapa é só do
+Somente DTF.
 Depois de baixar, o pedido passa sozinho para "Em fila" no site.
 
 Uso (no PC da produção, com Python instalado):
@@ -470,8 +471,6 @@ SHIRT_SIDES = [  # arquivo que vem do site, nome na produção, cresce com o tam
 SIDE_LABEL = {"FRENTE": "Frente", "COSTAS": "Costas", "MANGA_DIREITA": "Manga direita",
               "MANGA_ESQUERDA": "Manga esquerda"}
 SALE_LABEL = {"FINISHED_SHIRT": "CAMISETA PRONTA", "DTF_PLUS_SHIRT": "DTF + CAMISETA"}
-GAP_CM = 0.6            # espaço entre as peças e nas bordas, igual à chapa do Somente DTF
-MAX_SHEET_CM = 250.0    # chapa mais comprida que isso é dividida em várias
 _site_config: dict = {}
 
 
@@ -503,74 +502,6 @@ def size_factor(limits: dict, ref: str, size: str, art_w: float, art_h: float) -
     f = min(float(ls["w"]) / float(lr["w"]), float(ls["h"]) / float(lr["h"]))
     f = min(f, float(ls["w"]) / art_w, float(ls["h"]) / art_h)
     return max(1.0, f)
-
-
-def load_font(size: int, bold: bool = False):
-    from PIL import ImageFont
-    for name in (("arialbd.ttf", "DejaVuSans-Bold.ttf") if bold else ("arial.ttf", "DejaVuSans.ttf")):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            pass
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
-
-
-def pack_pieces(pieces: list[dict], sheet_w: float) -> list[dict]:
-    """Prateleiras, como o "Automático" da chapa do site. Devolve as chapas:
-    {"height": cm, "items": [(peça, x, y, w, h, girada)]}."""
-    usable = sheet_w - 2 * GAP_CM
-    sheets: list[dict] = []
-    items: list = []
-    x = y = GAP_CM
-    shelf = 0.0
-    for p in pieces:
-        w, h, rot = p["w"], p["h"], False
-        if w > usable and h <= usable:
-            w, h, rot = h, w, True
-        if x + w > sheet_w - GAP_CM + 1e-6:
-            y, x, shelf = y + shelf + GAP_CM, GAP_CM, 0.0
-        if items and y + h + GAP_CM > MAX_SHEET_CM:
-            sheets.append({"items": items})
-            items, x, y, shelf = [], GAP_CM, GAP_CM, 0.0
-        items.append((p, x, y, w, h, rot))
-        x += w + GAP_CM
-        shelf = max(shelf, h)
-    if items:
-        sheets.append({"items": items})
-    for sh in sheets:
-        sh["height"] = round(max(it[2] + it[4] for it in sh["items"]) + GAP_CM, 1)
-    return sheets
-
-
-def render_sheet(sheet: dict, sheet_w: float, dest: Path, map_dest: Path):
-    """A chapa para imprimir (300 dpi, transparente) e um mapa em JPG com o
-    tamanho e o lado de cada peça, para a ficha de produção."""
-    from PIL import Image, ImageDraw
-    big = Image.new("RGBA", (px(sheet_w), px(sheet["height"])), (0, 0, 0, 0))
-    scale = 900 / sheet_w  # px por cm no mapa
-    mw, mh = 900, max(1, round(sheet["height"] * scale))
-    mapa = Image.new("RGB", (mw, mh), (236, 236, 232))
-    draw = ImageDraw.Draw(mapa)
-    font = load_font(max(12, min(22, round(2.2 * scale))), bold=True)
-    for p, x, y, w, h, rot in sheet["items"]:
-        img = p["img"].rotate(90, expand=True) if rot else p["img"]
-        if img.size != (px(w), px(h)):
-            img = img.resize((px(w), px(h)))
-        big.alpha_composite(img, (px(x), px(y)))
-        thumb = img.resize((max(1, round(w * scale)), max(1, round(h * scale))))
-        mapa.paste(thumb, (round(x * scale), round(y * scale)), thumb)
-        box = [round(x * scale), round(y * scale), round((x + w) * scale), round((y + h) * scale)]
-        draw.rectangle(box, outline=(124, 58, 160), width=2)
-        label = f"{p['size']} · {SIDE_LABEL[p['side']]}" if p["size"] else SIDE_LABEL[p["side"]]
-        tb = draw.textbbox((0, 0), label, font=font)
-        tx, ty = box[0] + 4, box[1] + 4
-        draw.rectangle([tx - 3, ty - 2, tx + tb[2] - tb[0] + 3, ty + tb[3] - tb[1] + 4], fill=(30, 30, 34))
-        draw.text((tx - tb[0], ty - tb[1]), label, fill=(255, 255, 255), font=font)
-    big.save(dest, "PNG", dpi=(DPI, DPI), compress_level=6)
-    mapa.save(map_dest, "JPEG", quality=85)
 
 
 class MiniPDF:
@@ -662,7 +593,7 @@ def shirt_sheet_note(sizes: list[tuple[str, int]]) -> str:
             "da área de impressão de cada tamanho.") if len(sizes) > 1 else "Arte no tamanho que o cliente montou."
 
 
-def shirt_text(order, data, product, sizes, art_rows, sheet_rows, sleeve_rows) -> str:
+def shirt_text(order, data, product, sizes, art_rows, sleeve_rows) -> str:
     c = data.get("customer") or {}
     when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(order["created_at"])))
     total = sum(q for _, q in sizes)
@@ -695,9 +626,6 @@ def shirt_text(order, data, product, sizes, art_rows, sheet_rows, sleeve_rows) -
     for side, w, h, q, fname in sleeve_rows:
         lines.append(f"{SIDE_LABEL[side]} (todos os tamanhos): {cm(w)} x {cm(h)} cm - {q} un. - {fname}")
     lines.append(shirt_sheet_note(sizes))
-    lines += ["", "CHAPA DE IMPRESSÃO"]
-    for i, (fname, h) in enumerate(sheet_rows, start=1):
-        lines.append(f"{i} de {len(sheet_rows)}: {cm(SHEET_W_DEFAULT)} x {cm(h)} cm - {fname}")
     if order.get("payment_ref") == "TESTE":
         lines = ["*** PEDIDO DE TESTE - SEM COBRANCA ***", ""] + lines
     lines += ["", "VALOR COBRADO", "Pedido de teste: nada foi cobrado." if order.get("payment_ref") == "TESTE"
@@ -705,10 +633,7 @@ def shirt_text(order, data, product, sizes, art_rows, sheet_rows, sleeve_rows) -
     return "\r\n".join(lines) + "\r\n"
 
 
-SHEET_W_DEFAULT = 58.5
-
-
-def shirt_ficha(dest: Path, order, data, product, sizes, art_rows, sleeve_rows, placements, sheet_rows, maps):
+def shirt_ficha(dest: Path, order, data, product, sizes, art_rows, sleeve_rows, placements):
     pdf = MiniPDF()
     pdf.new_page()
     purple, dark, gray = (124, 58, 160), (30, 30, 34), (90, 90, 96)
@@ -764,23 +689,14 @@ def shirt_ficha(dest: Path, order, data, product, sizes, art_rows, sleeve_rows, 
             pdf.text(x, y + 14, label, 10, True, purple)
             used = max(used, pdf.image(path, x, y + 22, slot, pdf.H - y - 70))
         y += 22 + used
-    pdf.text(36, pdf.H - 30, "Chapa(s): " + ", ".join(f for f, _ in sheet_rows), 8, False, gray)
-    # mapa de cada chapa
-    for i, ((fname, h), mp) in enumerate(zip(sheet_rows, maps), start=1):
-        pdf.new_page()
-        pdf.text(36, 40, f"CHAPA {i} DE {len(sheet_rows)}  ·  {cm(SHEET_W_DEFAULT)} x {cm(h)} cm", 14, True, dark)
-        pdf.text(36, 58, fname, 9, False, gray)
-        pdf.image(mp, 36, 72, 523, pdf.H - 110)
     pdf.save(dest)
 
 
 def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
-    """Camiseta: artes por lado e tamanho, a chapa com todas as cópias, as
-    fotos de posição, o txt e a ficha de produção em PDF."""
-    global SHEET_W_DEFAULT
+    """Camiseta: artes por lado e tamanho, as fotos de posição, o txt e a
+    ficha de produção em PDF. Sem chapa: chapa é produto do Somente DTF."""
     from PIL import Image
     cfg = site_config(site)
-    SHEET_W_DEFAULT = float(cfg.get("dtf_sheet_width_cm") or 58.5)
     limits = cfg.get("size_print_limits") or {}
     data = order.get("data") or {}
     product = data.get("product") or {}
@@ -795,7 +711,6 @@ def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
 
-    pieces: list[dict] = []
     art_rows: dict[str, list] = {}
     sleeve_rows: list = []
     for src_name, side, grows in SHIRT_SIDES:
@@ -808,7 +723,6 @@ def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
             name = f"{num}_{side}_{cm(bw)}x{cm(bh)}cm_{total}un.png"
             base.save(out / name, "PNG", dpi=(DPI, DPI), compress_level=6)
             sleeve_rows.append((side, bw, bh, total, name))
-            pieces += [{"img": base, "w": bw, "h": bh, "size": "", "side": side}] * total
             continue
         rows = art_rows.setdefault(side, [])
         cache: dict[float, tuple] = {}
@@ -823,23 +737,8 @@ def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
             log(f"  {SIDE_LABEL[side].lower()} {size} -> {name}")
             img.save(out / name, "PNG", dpi=(DPI, DPI), compress_level=6)
             rows.append((size, w, h, qty, name))
-            pieces += [{"img": img, "w": w, "h": h, "size": size, "side": side}] * qty
-    if not pieces:
+    if not art_rows and not sleeve_rows:
         raise ValueError("o pedido não tem arte de frente, costas ou manga")
-
-    # Chapa: tamanho por tamanho (P, depois M...), as maiores primeiro em cada um.
-    rank = {s: i for i, (s, _) in enumerate(sizes)}
-    pieces.sort(key=lambda p: (rank.get(p["size"], len(rank)), -p["h"]))
-    sheets = pack_pieces(pieces, SHEET_W_DEFAULT)
-    sheet_rows, maps = [], []
-    for i, sh in enumerate(sheets, start=1):
-        part = f"_{i}de{len(sheets)}" if len(sheets) > 1 else ""
-        name = f"{num}_CHAPA{part}_{cm(SHEET_W_DEFAULT)}x{cm(sh['height'])}cm.png"
-        log(f"  chapa -> {name} ({len(sh['items'])} peças)")
-        mp = work / f"mapa_{i}.jpg"
-        render_sheet(sh, SHEET_W_DEFAULT, out / name, mp)
-        sheet_rows.append((name, sh["height"]))
-        maps.append(mp)
 
     placements = []
     for side, label in (("FRENTE", "Frente"), ("COSTAS", "Costas")):
@@ -848,10 +747,9 @@ def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
             shutil.copy2(src, out / f"{num}_POSICAO_{side}.jpg")
             placements.append((label, src))
 
-    shirt_ficha(out / f"{num}_FICHA_PRODUCAO.pdf", order, data, product, sizes, art_rows, sleeve_rows,
-                placements, sheet_rows, maps)
+    shirt_ficha(out / f"{num}_FICHA_PRODUCAO.pdf", order, data, product, sizes, art_rows, sleeve_rows, placements)
     (out / f"{num}_DADOS_DO_PEDIDO.txt").write_text(
-        shirt_text(order, data, product, sizes, art_rows, sheet_rows, sleeve_rows), encoding="utf-8-sig")
+        shirt_text(order, data, product, sizes, art_rows, sleeve_rows), encoding="utf-8-sig")
     return deliver(order, out, work, target_root)
 
 

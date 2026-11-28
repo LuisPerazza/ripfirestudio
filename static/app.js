@@ -19,7 +19,7 @@ let currentSize=null; // tamanho clicado na grade (P, M, G...) pra mostrar o lim
 const canvas=$("#designCanvas"), ctx=canvas.getContext("2d");
 const money=v=>Number(v||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
-const TAB_TITLES={home:'Início',editor:'Personalizar',digital:'Artes digitais',profile:'Minha conta',admin:'Admin'};
+const TAB_TITLES={home:'Início',editor:'Personalizar',digital:'Artes digitais',cart:'Carrinho',profile:'Minha conta',admin:'Admin'};
 // Troca de tela (o site é uma página só: cada "aba" é uma <section class="tab">).
 function tab(id){
   // O Admin não tem endereço próprio: só abre para quem entrou com um login da equipe.
@@ -38,6 +38,7 @@ function tab(id){
   if(id==='editor') positionPrintArea();
   if(id==='admin') enterAdmin();
   if(id==='profile'){ stat('#profileNotice','',true); loadProfile(); }
+  if(id==='cart'){ stat('#cartNotice','',true); loadCart(); }
 }
 
 /* ============ Conta do cliente (login/cadastro) ============ */
@@ -91,6 +92,7 @@ function renderAccountBoxes(){
   $('.nav-btn[data-tab="admin"]').hidden=!(adminKey&&logged);
   if(CONFIG) updatePrice(); // premium muda o preço do metro do DTF
   renderLibrary(); // selos e botões mudam com a conta
+  refreshCartCount();
 }
 const customerInitial=()=>(currentCustomer?.full_name||currentCustomer?.email||'?').trim().charAt(0).toUpperCase();
 /* ============ Contagem anônima de páginas ============ */
@@ -475,6 +477,8 @@ function bind(){
   $$('.nav-btn').forEach(b=>b.onclick=()=>tab(b.dataset.tab));$('#homeLogo').onclick=()=>{tab('home');window.scrollTo({top:0,behavior:'smooth'})};$('#startCustomize').onclick=()=>tab('editor');
   $('#openAuthShirt').onclick=openAuthModal;$('#openAuthGang').onclick=openAuthModal;
   $('#navAccount').onclick=()=>currentCustomer?tab('profile'):adminKey?tab('admin'):openAuthModal();
+  $('#cartCheckout').onclick=checkoutCart;
+  $$('#cart [data-go-editor]').forEach(b=>b.onclick=()=>tab('editor'));
   $('#logoutBtnShirt').onclick=logoutCustomer;$('#logoutBtnGang').onclick=logoutCustomer;
   $$('#profile [data-pview]').forEach(b=>b.onclick=()=>{profileView=b.dataset.pview;renderProfile()});
   $('#pfSave').onclick=saveProfile;$('#pfPasswordSave').onclick=savePassword;
@@ -1300,6 +1304,7 @@ async function pngWithDpi(blob,dpi){
 async function sendOrder(data,files,statusSel){
   const fd=new FormData();
   fd.append('order_json',JSON.stringify(data));
+  fd.append('cart','1'); // vira item do carrinho; o pedido nasce no Finalizar e pagar
   if(CONFIG.direct_upload&&files.length){
     const dpi=Number(CONFIG.dpi)||300;
     const ready=await Promise.all(files.map(async([field,blob,name])=>[field,/\.png$/i.test(name)&&!field.startsWith('source_')?await pngWithDpi(blob,dpi):blob,name]));
@@ -1318,7 +1323,7 @@ async function sendOrder(data,files,statusSel){
       if(!up||!up.ok) throw new Error('Não foi possível enviar a arte. Confira sua internet e tente de novo.');
       sent+=blob.size;
     }
-    stat(statusSel,'Criando pedido...',true);
+    stat(statusSel,'Adicionando ao carrinho...',true);
     fd.append('upload_token',d.token);
   }else{
     files.forEach(([field,blob,name])=>fd.append(field,blob,name));
@@ -1355,6 +1360,95 @@ async function afterOrderCreated(d,statusSel){
   try{ await openCheckout(d.id); }
   catch(e){ stat(statusSel,`Pedido ${d.order_number} criado, mas o pagamento não abriu: ${e.message} Pague depois em Minha conta.`,false); }
 }
+/* ---------- Carrinho ---------- */
+// Camisetas e chapas de DTF ficam guardadas na conta (com as artes já enviadas)
+// até o cliente fechar: aí viram um pedido só, com um pagamento.
+let cartData=null;
+function setCartCount(n){
+  const b=$('#navCartCount'); b.textContent=n; b.hidden=!n;
+}
+async function refreshCartCount(){
+  if(!currentCustomer&&!adminBuyer()){ cartData=null; return setCartCount(0); }
+  try{ const r=await fetch('/api/cart',{headers:buyerHeaders()}); if(!r.ok) return setCartCount(0);
+    cartData=await r.json(); setCartCount(cartData.items.length); }catch{}
+}
+function addedToCart(d,statusSel){
+  setCartCount(d.count||0);
+  const e=$(statusSel);
+  e.className='success';
+  e.innerHTML=`Adicionado ao carrinho (${money(d.total)}). <button type="button" class="plink" data-open-cart>Ver carrinho (${d.count}) →</button>
+    <br><small>Quer mais? Monte outra camiseta ou chapa e adicione também.</small>`;
+  e.querySelector('[data-open-cart]').onclick=()=>tab('cart');
+}
+async function loadCart(){
+  if(!currentCustomer&&!adminBuyer()){
+    $('#cartItems').innerHTML=`<div class="p-empty"><b>Entre na sua conta para ver o carrinho</b>
+      <span>Os itens ficam guardados na sua conta até você finalizar.</span>
+      <button type="button" class="btn-grad" data-cart-login>Entrar / Cadastrar</button></div>`;
+    $('#cartFooter').hidden=true;
+    $('#cartItems [data-cart-login]').onclick=openAuthModal;
+    return setCartCount(0);
+  }
+  if(!cartData) $('#cartItems').innerHTML='<p class="muted-note">Carregando seu carrinho...</p>';
+  try{
+    const r=await fetch('/api/cart',{headers:buyerHeaders()}), d=await r.json().catch(()=>({}));
+    if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } return; }
+    if(!r.ok) throw new Error(d.detail||'Não foi possível abrir o carrinho.');
+    cartData=d;
+  }catch(e){ return stat('#cartNotice',e.message,false); }
+  renderCart();
+}
+function renderCart(){
+  const d=cartData||{items:[],total:0};
+  setCartCount(d.items.length);
+  $('#cartFooter').hidden=!d.items.length;
+  $('#cartTotal').textContent=money(d.total);
+  $('#cartKeepNote').textContent=d.items.length?`Os itens ficam guardados por ${d.keep_days||15} dias. O pagamento é um só, pelo Mercado Pago, e todos os itens entram juntos na produção.`:'';
+  $('#cartItems').innerHTML=d.items.map(o=>{
+    const lines=[];
+    if(o.sale_type==='DTF_ONLY') o.sources.forEach(s=>lines.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
+    else Object.entries(o.art_sizes||{}).forEach(([s,a])=>lines.push(`${SIDE_NAMES[s]}: ${fmtCm(a.w)} × ${fmtCm(a.h)} cm`));
+    o.premium_arts.forEach(n=>lines.push(`Arte premium "${esc(n)}"`));
+    return `<article class="p-order cart-item">
+      <div class="o-thumb" data-cart-thumb="${o.id}">${orderIcon(o)}</div>
+      <div><div class="o-title">${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}</div><div class="o-meta">${esc(orderSummary(o).replace(/^[^·]*· /,''))}</div>
+        ${lines.length?`<ul class="cart-lines">${lines.map(l=>`<li>${l}</li>`).join('')}</ul>`:''}</div>
+      <div class="o-right"><div class="o-total">${money(o.total)}</div>
+        <button type="button" class="plink danger" data-cart-remove="${o.id}">Remover</button></div>
+    </article>`;
+  }).join('')||`<div class="p-empty"><b>Seu carrinho está vazio</b>
+      <span>Monte uma camiseta ou uma chapa de DTF e toque em "Adicionar ao carrinho".</span>
+      <button type="button" class="btn-grad" data-go-editor>Personalizar agora</button></div>`;
+  $$('#cartItems [data-go-editor]').forEach(b=>b.onclick=()=>tab('editor'));
+  $$('#cartItems [data-cart-remove]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Tirar este item do carrinho? A arte dele é apagada.')) return;
+    b.disabled=true;
+    try{ const r=await fetch(`/api/cart/${b.dataset.cartRemove}`,{method:'DELETE',headers:buyerHeaders()}), x=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(x.detail||'Não foi possível remover.');
+      await loadCart(); stat('#cartNotice','Item removido.',true); }
+    catch(e){ stat('#cartNotice',e.message,false); b.disabled=false; }
+  });
+  // Foto da camiseta com a arte (a da frente; sem frente, a das costas).
+  d.items.forEach(async o=>{
+    const side=o.placements.includes('FRONT')?'FRONT':o.placements[0];
+    if(!side) return;
+    try{ const blob=await fetchDigitalBlob(`/api/cart/${o.id}/placement/${side}`);
+      const el=$(`[data-cart-thumb="${o.id}"]`); if(el) el.innerHTML=`<img src="${URL.createObjectURL(blob)}" alt="">`; }catch{}
+  });
+}
+async function checkoutCart(){
+  const btn=$('#cartCheckout'); btn.disabled=true; // evita pedido duplicado no clique duplo
+  try{
+    stat('#cartNotice','Fechando o pedido...',true);
+    const r=await fetch('/api/cart/checkout',{method:'POST',headers:buyerHeaders()}), d=await r.json().catch(()=>({}));
+    if(r.status===401){ logoutCustomer(); return openAuthModal(); }
+    if(!r.ok) throw new Error(d.detail||'Não foi possível fechar o pedido.');
+    cartData={items:[],total:0}; renderCart();
+    if(adminKey) loadOrders();
+    await afterOrderCreated(d,'#cartNotice');
+  }catch(e){ stat('#cartNotice',e.message,false); }
+  finally{ btn.disabled=false; }
+}
 // Confere no Mercado Pago: na volta do pagamento e no "Já paguei, verificar"
 // (no PC o Mercado Pago não consegue avisar o site sozinho).
 async function verifyPayment(orderId,btn,returnStatus){
@@ -1379,7 +1473,7 @@ function handlePaymentReturn(){
   verifyPayment(ref,null,q.get('status'));
 }
 async function createOrder(){
-  if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatus','Entre ou crie uma conta antes de finalizar o pedido.',false); }
+  if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatus','Entre ou crie uma conta para adicionar ao carrinho.',false); }
   if(!Object.values(sidesElements).some(list=>list.length))
     // Com as abas de manga desligadas (index.html), a mensagem não fala delas.
     return stat('#checkoutStatus',$('#sideTabs [data-side="SLEEVE_R"]')?'Adicione uma arte na frente, nas costas ou em uma das mangas.':'Adicione uma arte na frente ou nas costas.',false);
@@ -1396,7 +1490,7 @@ async function createOrder(){
   }
   const btn=$('#checkoutBtn');btn.disabled=true; // evita pedido duplicado no clique duplo
   try{
-    stat('#checkoutStatus','Gerando arte...',true);
+    stat('#checkoutStatus','Preparando a arte...',true);
     const front=await exportProductionFor(sidesElements.FRONT,'FRONT');
     const back=await exportProductionFor(sidesElements.BACK,'BACK');
     const sleeveR=await exportProductionFor(sidesElements.SLEEVE_R,'SLEEVE_R');
@@ -1434,8 +1528,7 @@ async function createOrder(){
     const {r,d}=await sendOrder(data,files,'#checkoutStatus');
     if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } }
     if(!r.ok)throw new Error(orderError(r,d));
-    if(adminKey) loadOrders();
-    await afterOrderCreated(d,'#checkoutStatus');
+    addedToCart(d,'#checkoutStatus');
   }catch(e){ stat('#checkoutStatus',e.message,false); }
   finally{ btn.disabled=false; }
 }
@@ -1467,6 +1560,7 @@ function syncAdminUi(){
   $('#printAreaMove').hidden=!logged;
   $('#printAreaResize').hidden=!logged;
   renderLibrary(); // "Excluir arte" só aparece pro admin
+  refreshCartCount();
 }
 function openAdminFromHash(){
   // Endereço antigo /#admin: não abre mais nada, só limpa o endereço.
@@ -1856,13 +1950,13 @@ function renderProfileOrders(list){
     const chip=canceled?`<span class="pchip wait">${cancelTxt}${o.refunded?' · valor devolvido':''}</span>`:pending?'<span class="pchip wait">Aguardando pagamento</span>':premium?'<span class="pchip ok">✓ Liberado</span>':'';
     return `<article class="p-order">
       <div class="o-thumb">${orderIcon(o)}</div>
-      <div><div class="o-title">Pedido ${esc(o.order_number)} · ${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}</div><div class="o-meta">${esc(orderSummary(o))}</div></div>
+      <div><div class="o-title">Pedido ${esc(o.order_number)} · ${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}</div><div class="o-meta">${esc(orderSummary(o))}${o.cart?` · item ${o.cart.item} de ${o.cart.of} da compra ${esc(o.cart.number)}`:''}</div></div>
       <div class="o-right"><div class="o-total">${money(o.total)}</div>${chip}
-        ${pending&&CONFIG.online_payment?`<button type="button" class="btn-grad small" data-pay-order="${o.id}">Pagar agora</button>
+        ${pending&&CONFIG.online_payment?`<button type="button" class="btn-grad small" data-pay-order="${o.id}">${o.cart?`Pagar a compra (${o.cart.of} itens)`:'Pagar agora'}</button>
           <button type="button" class="plink" data-check-pay="${o.id}">Já paguei, verificar</button>`:''}
         ${premium?'':`<button type="button" class="plink" data-detail="${o.id}">Ver detalhes ▼</button>`}
         ${canceled?`<button type="button" class="plink danger" data-forget-order="${o.id}" data-num="${esc(o.order_number)}">Apagar do histórico</button>`:''}
-        ${pending?`<button type="button" class="plink danger" data-cancel-order="${o.id}" data-num="${esc(o.order_number)}">Cancelar pedido</button>`:''}
+        ${pending?`<button type="button" class="plink danger" data-cancel-order="${o.id}" data-num="${esc(o.order_number)}" data-cart-of="${o.cart?o.cart.of:''}">${o.cart?'Cancelar a compra':'Cancelar pedido'}</button>`:''}
         ${!pending&&!canceled&&!premium?`<a class="plink" href="https://wa.me/5547999303453?text=${encodeURIComponent(`Olá! Preciso de ajuda com o pedido #${o.order_number}.`)}" target="_blank" rel="noopener" title="Pedido pago: cancelamento e troca são com a loja">Precisa cancelar? Fale com a loja</a>`:''}</div>
       ${premium||canceled?'':orderSteps(o)}
       <div class="o-detail" id="detail_${o.id}" hidden></div>
@@ -1880,7 +1974,7 @@ function renderProfileOrders(list){
   $('#clearCanceledOrders').onclick=()=>forgetCustomerOrders('/api/me/orders/clear-canceled','POST',`Apagar do seu histórico os ${nCanceled} pedido(s) cancelado(s)?`);
   $$('#profileOrders [data-forget-order]').forEach(b=>b.onclick=()=>forgetCustomerOrders(`/api/me/orders/${b.dataset.forgetOrder}`,'DELETE',`Apagar o pedido cancelado ${b.dataset.num} do seu histórico?`));
   $$('#profileOrders [data-cancel-order]').forEach(b=>b.onclick=async()=>{
-    if(!confirm(`Cancelar o pedido ${b.dataset.num}? Ele ainda não foi pago, então nada é cobrado.`)) return;
+    if(!confirm(b.dataset.cartOf?`Cancelar a compra inteira (${b.dataset.cartOf} itens)? O pagamento é um só, então todos os itens ainda não pagos saem juntos. Nada é cobrado.`:`Cancelar o pedido ${b.dataset.num}? Ele ainda não foi pago, então nada é cobrado.`)) return;
     b.disabled=true;
     try{ const r=await fetch(`/api/me/orders/${b.dataset.cancelOrder}/cancel`,{method:'POST',headers:customerHeaders()}), d=await r.json().catch(()=>({}));
       if(r.status===401){ logoutCustomer(); return openAuthModal(); }
@@ -2332,7 +2426,7 @@ function renderOrders(){
     ${list.map(o=>{const k=orderStageKey(o), prod=o.payment_status==='PAID'&&o.sale_type!=='PREMIUM_SUB', wa=waLink(o.customer_whatsapp);
       const profit=o.cost==null?null:Number(o.total)-Number(o.cost);
       return `<tr>
-        <td><b>${esc(o.order_number)}</b><small>${fmtDate(o.created_at)}</small></td>
+        <td><b>${esc(o.order_number)}</b><small>${fmtDate(o.created_at)}${o.data?.cart?` · item ${o.data.cart.item} de ${o.data.cart.of} da compra ${esc(o.data.cart.number)}`:''}</small></td>
         <td>${esc(o.customer_name)}<small>${esc(o.customer_email||'')}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}</small></td>
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}<small>${esc(orderLine(o))}</small></td>
         ${ADM.money?`<td><b>${money(o.total)}</b>${profit==null?'':`<small>custo ${money(o.cost)} · <span class="${profit<0?'neg':'pos'}">lucro ${money(profit)}</span></small>`}</td>`:''}
@@ -3308,7 +3402,7 @@ async function gangOriginalFiles(){
   return out;
 }
 async function createGangOrder(){
-  if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatusGang','Entre ou crie uma conta antes de finalizar o pedido.',false); }
+  if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatusGang','Entre ou crie uma conta para adicionar ao carrinho.',false); }
   if(!gangItems.length) return stat('#checkoutStatusGang','Adicione ao menos uma imagem.',false);
   const btn=$('#checkoutBtnGang');btn.disabled=true; // evita pedido duplicado no clique duplo
   try{
@@ -3330,8 +3424,7 @@ async function createGangOrder(){
     const {r,d}=await sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],'#checkoutStatusGang');
     if(r.status===401){ if(adminBuyer()){ clearAdmin(); openAdminLogin('Sua sessão do Admin terminou. Entre de novo.'); } else { logoutCustomer(); openAuthModal(); } }
     if(!r.ok) throw new Error(orderError(r,d));
-    if(adminKey) loadOrders();
-    await afterOrderCreated(d,'#checkoutStatusGang');
+    addedToCart(d,'#checkoutStatusGang');
   }catch(e){ stat('#checkoutStatusGang',e.message,false); }
   finally{ btn.disabled=false; }
 }

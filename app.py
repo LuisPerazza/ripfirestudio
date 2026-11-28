@@ -340,6 +340,13 @@ def init_db():
             # Quando a equipe mandou o "recebemos seu pedido" pelo WhatsApp, e quem mandou.
             con.execute("ALTER TABLE orders ADD COLUMN wa_notified_at REAL NOT NULL DEFAULT 0")
             con.execute("ALTER TABLE orders ADD COLUMN wa_notified_by TEXT NOT NULL DEFAULT ''")
+        if "cart_id" not in cols:
+            # Itens fechados juntos no carrinho: um pagamento só e a mesma etapa (ver "Carrinho").
+            con.execute("ALTER TABLE orders ADD COLUMN cart_id TEXT")
+        con.execute("""CREATE TABLE IF NOT EXISTS cart_items (id TEXT PRIMARY KEY, created_at REAL NOT NULL,
+                       customer_id TEXT NOT NULL, customer_name TEXT NOT NULL, customer_email TEXT,
+                       customer_whatsapp TEXT, sale_type TEXT NOT NULL, total REAL NOT NULL,
+                       folder_path TEXT NOT NULL, data_json TEXT NOT NULL)""")
         con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
                        role TEXT NOT NULL, created_at REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '')""")
@@ -1225,6 +1232,38 @@ def load_order(order_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def order_group(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """Os itens fechados juntos no carrinho (um pagamento só, a mesma etapa).
+    Pedido de um item só: ele mesmo."""
+    if not row.get("cart_id"):
+        return [row]
+    with db() as con:
+        rows = con.execute("SELECT * FROM orders WHERE cart_id=? ORDER BY order_number", (row["cart_id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def payment_reference(row: dict[str, Any]) -> str:
+    """O que vai no external_reference do Mercado Pago: o carrinho, ou o pedido avulso."""
+    return row.get("cart_id") or row["id"]
+
+
+def orders_by_reference(ref: str) -> list[dict[str, Any]]:
+    if not ref:
+        return []
+    with db() as con:
+        rows = con.execute("SELECT * FROM orders WHERE id=? OR cart_id=? ORDER BY order_number", (ref, ref)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def cart_number(row: dict[str, Any]) -> str:
+    """Número da compra: o do carrinho (261114-0002) pra um item 261114-0002-1."""
+    try:
+        cart = json.loads(row.get("data_json") or "{}").get("cart") or {}
+    except ValueError:
+        cart = {}
+    return str(cart.get("number") or row["order_number"])
+
+
 def production_folder_name(row: dict[str, Any]) -> str:
     return f"{row['order_number']}__{safe_name(row['customer_name'])}__{safe_name(row['sale_type'])}"
 
@@ -1483,14 +1522,19 @@ def apply_mp_payment(payment: dict[str, Any]) -> bool:
     aprovado e cobrir o valor do pedido."""
     if payment.get("status") != "approved":
         return False
-    row = load_order(str(payment.get("external_reference") or ""))
-    if not row or row["payment_status"] == "REFUNDED":  # estornado não volta a valer
+    # Pedido avulso: uma linha. Carrinho: todos os itens, pagos de uma vez.
+    rows = [r for r in orders_by_reference(str(payment.get("external_reference") or ""))
+            if r["payment_status"] != "REFUNDED"]  # estornado não volta a valer
+    if len(rows) > 1:  # item que a loja ou o cliente cancelou antes de pagar fica de fora
+        rows = [r for r in rows if not (r["status"] == "CANCELADO" and r.get("cancel_by"))] or rows
+    if not rows:
         return False
-    paid = float(payment.get("transaction_amount") or 0)
-    if payment.get("currency_id") != "BRL" or paid + 0.01 < float(row["total"]):
-        print(f"[mercadopago] pagamento {payment.get('id')} de {paid} não cobre o pedido {row['order_number']} ({row['total']})")
+    paid, need = float(payment.get("transaction_amount") or 0), sum(float(r["total"]) for r in rows)
+    if payment.get("currency_id") != "BRL" or paid + 0.01 < need:
+        print(f"[mercadopago] pagamento {payment.get('id')} de {paid} não cobre o pedido {rows[0]['order_number']} ({need})")
         return False
-    mark_order_paid(row["id"], str(payment.get("id") or "") or None, mp_payment_method(payment))
+    for r in rows:
+        mark_order_paid(r["id"], str(payment.get("id") or "") or None, mp_payment_method(payment))
     return True
 
 
@@ -1937,6 +1981,9 @@ def order_for_customer(row: dict[str, Any]) -> dict[str, Any]:
         ] if is_dtf else [],
         "premium_arts": sorted(premium_names),
         "premium_days": data.get("premium_days"),
+        # Carrinho: {"number": número da compra, "item": 1, "of": 3}; pedido avulso não tem.
+        "cart_id": row.get("cart_id") or "",
+        "cart": data.get("cart"),
         "stage": row.get("stage") or "",
         # Quem cancelou: "cliente" ou a loja (o nome do usuário da equipe não vai pro cliente).
         "canceled_by": "" if row["status"] != "CANCELADO" else (
@@ -1952,7 +1999,7 @@ def get_profile(customer: dict[str, Any] = Depends(require_customer)) -> dict[st
         orders = con.execute(
             """SELECT * FROM orders
                WHERE (customer_id=? OR (customer_id IS NULL AND lower(customer_email)=?)) AND customer_hidden=0
-               ORDER BY created_at DESC""",
+               ORDER BY created_at DESC, order_number""",
             (customer["id"], legacy_email(customer))
         ).fetchall()
         downloads = con.execute(
@@ -2213,11 +2260,15 @@ def delete_customer_account(customer: dict[str, Any]) -> int:
         con.executemany("DELETE FROM orders WHERE id=?", [(o["id"],) for o in unpaid])
         con.execute("DELETE FROM customer_sessions WHERE customer_id=?", (customer["id"],))
         con.execute("DELETE FROM digital_downloads WHERE customer_id=?", (customer["id"],))
+        cart = [dict(r) for r in con.execute("SELECT * FROM cart_items WHERE customer_id=?", (customer["id"],)).fetchall()]
+        con.execute("DELETE FROM cart_items WHERE customer_id=?", (customer["id"],))
         # As solicitações LGPD ficam (comprovam o atendimento), sem o vínculo com a conta.
         con.execute("UPDATE privacy_requests SET customer_id=NULL WHERE customer_id=?", (customer["id"],))
         con.execute("DELETE FROM customers WHERE id=?", (customer["id"],))
     for o in unpaid:
         remove_order_files(o)
+    for item in cart:
+        remove_cart_files(item)
     cleanup_staged_uploads(customer["id"], max_age=0)
     return len(unpaid)
 
@@ -3057,6 +3108,7 @@ async def create_order(
     placement_front: UploadFile | None = File(None),
     placement_back: UploadFile | None = File(None),
     upload_token: str | None = Form(None),
+    cart: str | None = Form(None),
     buyer: dict[str, Any] = Depends(require_buyer),
 ) -> dict[str, Any]:
     # Dono do pedido (aparece em "Minha conta"). Antes o login era exigido só
@@ -3083,8 +3135,15 @@ async def create_order(
     if not SLEEVES_ENABLED and any(u is not None and u.filename for u in (design_sleeve_right, design_sleeve_left)):
         raise HTTPException(400, "Estampa na manga está desativada no momento.")
 
-    order_number = next_order_number()
+    # cart=1: o item vai pro carrinho (tabela cart_items) e só vira pedido, com
+    # número, quando o cliente fecha o carrinho (cart_checkout).
+    in_cart = bool(cart)
+    if in_cart:
+        with db() as con:
+            if con.execute("SELECT COUNT(*) FROM cart_items WHERE customer_id=?", (buyer["id"],)).fetchone()[0] >= CART_MAX_ITEMS:
+                raise HTTPException(400, f"O carrinho aceita até {CART_MAX_ITEMS} itens. Finalize ou remova algum.")
     oid = uuid.uuid4().hex[:12]
+    order_number = f"CARRINHO-{oid}" if in_cart else next_order_number()
     folder = ORDERS_DIR / f"{order_number}__{safe_name(name)}"
     try:
         folder.mkdir(parents=True)
@@ -3192,6 +3251,18 @@ async def create_order(
         await run_in_threadpool(cloud_put_dir, folder)
 
         total = float(data.get("total", 0))
+        if in_cart:
+            with db() as con:
+                con.execute(
+                    """INSERT INTO cart_items
+                       (id,created_at,customer_id,customer_name,customer_email,customer_whatsapp,
+                        sale_type,total,folder_path,data_json)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (oid, time.time(), buyer["id"], name, customer.get("email", ""), customer.get("whatsapp", ""),
+                     sale_type, total, str(folder), json.dumps(data, ensure_ascii=False))
+                )
+                count = con.execute("SELECT COUNT(*) FROM cart_items WHERE customer_id=?", (buyer["id"],)).fetchone()[0]
+            return {"ok": True, "id": oid, "cart": True, "total": total, "count": count}
         try:
             with db() as con:
                 con.execute(
@@ -3255,6 +3326,128 @@ async def create_order(
         raise
 
 
+# ---------- Carrinho ----------
+# O cliente monta camisetas e chapas de DTF e paga tudo junto. Cada item fica
+# guardado na conta (cart_items, com as artes já enviadas). Fechar o carrinho
+# vira um pedido só: um número (261114-0002; com mais de um item, 261114-0002-1,
+# -2...), um pagamento e a mesma etapa de produção pra todos os itens.
+CART_MAX_ITEMS = 20
+CART_DAYS = 15  # item parado no carrinho mais que isso é apagado (as artes ocupam espaço)
+
+
+def cart_rows(buyer_id: str) -> list[dict[str, Any]]:
+    with db() as con:
+        rows = con.execute("SELECT * FROM cart_items WHERE customer_id=? ORDER BY created_at", (buyer_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def remove_cart_files(item: dict[str, Any]):
+    shutil.rmtree(item["folder_path"], ignore_errors=True)
+    try:
+        cloud_delete_dir(item["folder_path"])
+    except cloud_storage.StorageError as exc:
+        print(f"[storage] item de carrinho {item['id']} não foi apagado: {exc}")
+
+
+def drop_stale_cart_items():
+    limit = time.time() - CART_DAYS * 86400
+    with db() as con:
+        old = [dict(r) for r in con.execute("SELECT * FROM cart_items WHERE created_at < ?", (limit,)).fetchall()]
+        con.execute("DELETE FROM cart_items WHERE created_at < ?", (limit,))
+    for item in old:
+        remove_cart_files(item)
+
+
+def cart_item_view(item: dict[str, Any]) -> dict[str, Any]:
+    return order_for_customer({**item, "order_number": "", "status": "CARRINHO", "payment_status": "PENDING"})
+
+
+@app.get("/api/cart")
+def get_cart(buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, Any]:
+    drop_stale_cart_items()
+    rows = cart_rows(buyer["id"])
+    return {"items": [cart_item_view(r) for r in rows], "total": round(sum(float(r["total"]) for r in rows), 2),
+            "keep_days": CART_DAYS}
+
+
+@app.get("/api/cart/{item_id}/placement/{side}")
+def cart_item_placement(item_id: str, side: str, buyer: dict[str, Any] = Depends(require_buyer)):
+    """Foto da camiseta com a arte, pra mostrar o item no carrinho."""
+    item = next((r for r in cart_rows(buyer["id"]) if r["id"] == item_id), None)
+    key = {"FRONT": "placement_front", "BACK": "placement_back"}.get(side)
+    info = (json.loads(item["data_json"]).get(key) or {}) if item and key else {}
+    path = Path(item["folder_path"]) / str(info.get("file") or "") if item else None
+    if not path or not info.get("file") or not cloud_get(path):
+        raise HTTPException(404, "Foto não encontrada.")
+    return FileResponse(path)
+
+
+@app.delete("/api/cart/{item_id}")
+def remove_cart_item(item_id: str, buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, Any]:
+    item = next((r for r in cart_rows(buyer["id"]) if r["id"] == item_id), None)
+    if not item:
+        raise HTTPException(404, "Item não encontrado no carrinho.")
+    with db() as con:
+        con.execute("DELETE FROM cart_items WHERE id=?", (item_id,))
+    remove_cart_files(item)
+    return {"ok": True, "count": len(cart_rows(buyer["id"]))}
+
+
+@app.post("/api/cart/checkout")
+def cart_checkout(buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, Any]:
+    """Fecha o carrinho: os itens viram um pedido só, aguardando pagamento."""
+    check_order_rate_limit(buyer)
+    items = cart_rows(buyer["id"])
+    if not items:
+        raise HTTPException(400, "Seu carrinho está vazio.")
+    cart_id = uuid.uuid4().hex[:12] if len(items) > 1 else None
+    now = time.time()
+    placed: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
+    for attempt in range(3):
+        base = next_order_number()
+        placed = []
+        try:
+            with db() as con:
+                for i, item in enumerate(items, start=1):
+                    number = f"{base}-{i}" if cart_id else base
+                    data = json.loads(item["data_json"])
+                    data |= {"order_number": number, "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}
+                    if cart_id:
+                        data["cart"] = {"number": base, "item": i, "of": len(items)}
+                    con.execute(
+                        """INSERT INTO orders
+                           (id,order_number,created_at,customer_name,customer_email,
+                            customer_whatsapp,sale_type,status,payment_status,total,
+                            folder_path,production_drop_path,data_json,customer_id,cart_id)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (item["id"], number, now, item["customer_name"], item["customer_email"],
+                         item["customer_whatsapp"], item["sale_type"], "AGUARDANDO_PAGAMENTO", "PENDING",
+                         item["total"], item["folder_path"], None, json.dumps(data, ensure_ascii=False),
+                         buyer["id"], cart_id)
+                    )
+                    con.execute("DELETE FROM cart_items WHERE id=?", (item["id"],))
+                    placed.append((item, number, data))
+            break
+        except dbcompat.IntegrityError:
+            # Outro pedido pegou o mesmo número no mesmo instante: tenta com o próximo.
+            if attempt == 2:
+                raise HTTPException(503, "Não foi possível fechar o pedido agora. Tente de novo.")
+    for item, number, data in placed:
+        # O pedido.json da pasta passa a levar o número; o relatório do DTF só existe com ele.
+        try:
+            folder = Path(item["folder_path"])
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "pedido.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            cloud_put(folder / "pedido.json")
+        except (OSError, cloud_storage.StorageError) as exc:
+            print(f"[carrinho] pedido.json do pedido {number} não foi atualizado: {exc}")
+        if item["sale_type"] == "DTF_ONLY":
+            write_dtf_report(number, item["customer_name"], data.get("sources") or [])
+    return {"ok": True, "id": placed[0][0]["id"], "ids": [p[0]["id"] for p in placed], "order_number": base,
+            "items": len(placed), "status": "AGUARDANDO_PAGAMENTO",
+            "total": round(sum(float(p[0]["total"]) for p in placed), 2)}
+
+
 @app.get("/api/orders")
 def list_orders(staff: dict[str, Any] = Depends(require_staff)) -> list[dict[str, Any]]:
     cancel_stale_orders()
@@ -3263,8 +3456,8 @@ def list_orders(staff: dict[str, Any] = Depends(require_staff)) -> list[dict[str
             """SELECT id,order_number,created_at,customer_name,customer_email,customer_whatsapp,
                       sale_type,status,payment_status,total,folder_path,production_drop_path,
                       data_json,stage,stage_at,stage_by,payment_ref,payment_method,wa_notified_at,wa_notified_by,
-                      cancel_by,cancel_at,cancel_reason
-               FROM orders ORDER BY created_at DESC"""
+                      cancel_by,cancel_at,cancel_reason,cart_id
+               FROM orders ORDER BY created_at DESC, order_number"""
         ).fetchall()
 
     costs = get_costs()
@@ -3292,6 +3485,9 @@ def mark_paid(order_id: str) -> dict[str, Any]:
         raise HTTPException(404, "Pedido não encontrado.")
 
     path = mark_order_paid(order_id)
+    for other in order_group(row):  # carrinho: o pagamento vale pra todos os itens
+        if other["id"] != order_id and other["payment_status"] == "PENDING" and other["status"] != "CANCELADO":
+            mark_order_paid(other["id"])
 
     return {
         "ok": True,
@@ -3309,10 +3505,18 @@ def mark_ready(order_id: str, staff: dict[str, Any] = Depends(require_staff)) ->
         raise HTTPException(400, "Pedido de premium não tem produção.")
     if row["payment_status"] != "PAID":
         raise HTTPException(400, "Pedido ainda não está pago.")
+    ids = production_group_ids(row)
     with db() as con:
-        con.execute("UPDATE orders SET status='PRONTO', stage='FINALIZADO', stage_at=? WHERE id=?",
-                    (time.time(), order_id))
+        con.execute(f"UPDATE orders SET status='PRONTO', stage='FINALIZADO', stage_at=? WHERE id IN ({','.join('?' * len(ids))})",
+                    (time.time(), *ids))
     return {"ok": True, "status": "PRONTO"}
+
+
+def production_group_ids(row: dict[str, Any]) -> list[str]:
+    """O pedido e, se veio de um carrinho, os outros itens pagos dele (em produção)."""
+    return [row["id"]] + [r["id"] for r in order_group(row) if r["id"] != row["id"]
+                          and r["payment_status"] == "PAID" and r["status"] != "CANCELADO"
+                          and r["sale_type"] != "PREMIUM_SUB"]
 
 
 # ---------- Etapas da produção (Admin) ----------
@@ -3589,13 +3793,15 @@ def set_order_stage(order_id: str, payload: dict[str, Any], staff: dict[str, Any
         raise HTTPException(400, "Pedido de premium não tem produção.")
     if row["payment_status"] != "PAID":
         raise HTTPException(400, "Pedido ainda não está pago.")
+    # Carrinho é um pedido só: a etapa muda em todos os itens pagos dele.
+    ids = production_group_ids(row)
     with db() as con:
         con.execute(
-            """UPDATE orders SET stage=?, stage_at=?, stage_by=?,
+            f"""UPDATE orders SET stage=?, stage_at=?, stage_by=?,
                status=CASE WHEN ? IN ('FINALIZADO','ENVIADO') THEN 'PRONTO'
                            WHEN status='PRONTO' THEN 'LIBERADO_PRODUCAO' ELSE status END
-               WHERE id=?""",
-            (stage, time.time(), staff["user"], stage, order_id)
+               WHERE id IN ({','.join('?' * len(ids))})""",
+            (stage, time.time(), staff["user"], stage, *ids)
         )
     return {"ok": True, "stage": stage, "stage_by": staff["user"]}
 
@@ -3649,7 +3855,10 @@ def admin_test_pay(order_id: str) -> dict[str, Any]:
     if row["status"] == "CANCELADO":
         raise HTTPException(400, "Pedido cancelado.")
     path = mark_order_paid(order_id, "TESTE", "teste")
-    return {"ok": True, "order_number": row["order_number"], "production_drop_path": path}
+    for other in order_group(row):  # carrinho: aprova todos os itens como teste
+        if other["id"] != order_id and other["payment_status"] == "PENDING" and other["status"] != "CANCELADO":
+            mark_order_paid(other["id"], "TESTE", "teste")
+    return {"ok": True, "order_number": cart_number(row), "production_drop_path": path}
 
 
 # ---------- Custos (Admin) ----------
@@ -3945,18 +4154,20 @@ def checkout_order(order_id: str, customer: dict[str, Any] = Depends(require_cus
         raise HTTPException(400, "Este pedido já está pago.")
     if row["status"] == "CANCELADO":
         raise HTTPException(400, "Este pedido foi cancelado por falta de pagamento em 24 horas. Faça um pedido novo.")
+    # Carrinho: um pagamento só, com todos os itens que ainda faltam pagar.
+    to_pay = [r for r in order_group(row) if r["payment_status"] == "PENDING" and r["status"] != "CANCELADO"]
     # O link vence junto com o pedido: ninguém paga um pedido já cancelado.
     expires_at = time.strftime("%Y-%m-%dT%H:%M:%S.000-00:00",
                                time.gmtime(float(row["created_at"]) + unpaid_limit_seconds()))
     preference: dict[str, Any] = {
         "items": [{
-            "id": row["order_number"],
-            "title": f"{CONFIG.get('store_name') or 'Ripfire Studio'} - pedido {row['order_number']}",
+            "id": r["order_number"],
+            "title": f"{CONFIG.get('store_name') or 'Ripfire Studio'} - pedido {r['order_number']}",
             "quantity": 1,
-            "unit_price": round(float(row["total"]), 2),
+            "unit_price": round(float(r["total"]), 2),
             "currency_id": "BRL",
-        }],
-        "external_reference": row["id"],  # é por ele que o pagamento acha o pedido
+        } for r in to_pay],
+        "external_reference": payment_reference(row),  # é por ele que o pagamento acha o pedido
         "expires": True,
         "expiration_date_to": expires_at,
     }
@@ -3985,14 +4196,16 @@ def sync_order_payment(order_id: str, customer: dict[str, Any] = Depends(require
     if not row or not order_is_customers(row, customer):
         raise HTTPException(404, "Pedido não encontrado.")
     if row["payment_status"] != "PAID" and mp_token():
-        query = urllib.parse.urlencode({"external_reference": order_id, "sort": "date_created", "criteria": "desc"})
+        query = urllib.parse.urlencode({"external_reference": payment_reference(row), "sort": "date_created", "criteria": "desc"})
         for payment in mp_request("GET", f"/v1/payments/search?{query}").get("results") or []:
             if apply_mp_payment(payment):
                 break
         row = load_order(order_id) or row
     # Total e número vão junto: o site registra a compra no GA/Pixel (se o cliente permitiu).
+    # No carrinho, o número e o valor são os da compra inteira.
+    group = order_group(row)
     return {"payment_status": row["payment_status"], "status": row["status"],
-            "order_number": row["order_number"], "total": row["total"]}
+            "order_number": cart_number(row), "total": round(sum(float(r["total"]) for r in group), 2)}
 
 
 @app.post("/api/payments/mercadopago")
@@ -4027,7 +4240,9 @@ def cancel_order(row: dict[str, Any], by: str, reason: str = "", refund: bool = 
         ref = str(row.get("payment_ref") or "")
         if not (ref.isdigit() and mp_token()):
             raise HTTPException(400, "Este pagamento não foi pelo Mercado Pago do site: devolva por fora e cancele sem estorno.")
-        mp_request("POST", f"/v1/payments/{ref}/refunds", {}, idempotency_key=f"estorno-{row['id']}")
+        # Item de carrinho: o pagamento cobre vários itens, então devolve só o valor deste.
+        part = {"amount": round(float(row["total"]), 2)} if len(order_group(row)) > 1 else {}
+        mp_request("POST", f"/v1/payments/{ref}/refunds", part, idempotency_key=f"estorno-{row['id']}")
         refunded = True
     with db() as con:
         con.execute(
@@ -4051,7 +4266,12 @@ def customer_cancel_order(order_id: str, customer: dict[str, Any] = Depends(requ
         raise HTTPException(404, "Pedido não encontrado.")
     if row["payment_status"] == "PAID":
         raise HTTPException(400, "Pedido já pago não é cancelado por aqui: fale com a loja no WhatsApp.")
-    return cancel_order(row, "cliente", "Cancelado pelo cliente")
+    result = cancel_order(row, "cliente", "Cancelado pelo cliente")
+    # Carrinho: o pagamento é um só, então os outros itens ainda não pagos saem junto.
+    for other in order_group(row):
+        if other["id"] != row["id"] and other["status"] != "CANCELADO" and other["payment_status"] == "PENDING":
+            cancel_order(other, "cliente", "Cancelado pelo cliente")
+    return result
 
 
 class AdminCancel(BaseModel):
