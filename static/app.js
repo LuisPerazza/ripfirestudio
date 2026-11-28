@@ -229,8 +229,8 @@ function initConsent(){
   const on={google:!!CONFIG.google_client_id,analytics:!!(CONFIG.ga4_id||CONFIG.gtm_id),marketing:!!(CONFIG.meta_pixel_id||CONFIG.gtm_id)};
   CONSENT_KINDS.forEach(k=>{$('#cookieRow_'+k).hidden=!on[k]});
   $('#cookieTrackNote').textContent=on.analytics||on.marketing
-    ?'Métricas de visitas e anúncios só são ativados se você permitir.'
-    :'Não usamos cookies de publicidade nem de métricas.';
+    ?'Login com Google, métricas e anúncios só se você permitir.'
+    :'Login com Google só se você permitir; sem publicidade.';
   $('#cookieAccept').onclick=()=>saveConsent(true);
   $('#cookieReject').onclick=()=>saveConsent(false);
   $('#cookieCustomize').onclick=openCookiePrefs;

@@ -849,3 +849,14 @@ html[data-theme="dark"] .adm-cust-head p{color:#a8a8b0}
 #custReportPeriods{margin-top:12px}
 #custReportChart svg{max-height:260px;width:100%}
 #custReport>.adm-toolbar{margin-bottom:14px}
+
+/* Aviso de cookies compacto: uma linha de texto e botões menores (mesmo destaque
+   para "Só necessários" e "Aceitar todos", como pede a orientação da ANPD) */
+.cookie-banner{max-width:780px;padding:10px 12px 10px 16px;gap:12px;align-items:center;border-radius:12px}
+.cookie-text{flex:1 1 300px;font-size:12.5px}
+.cookie-text p{margin:0;line-height:1.45}
+.cookie-text p b{color:#fff}
+.cookie-actions{gap:6px}
+.cookie-actions button{padding:7px 12px;font-size:12px;border-radius:8px;margin:0}
+@media (max-width:640px){.cookie-banner{padding:10px 12px}.cookie-actions button{padding:8px 6px}}
+.cookie-text a{white-space:nowrap}
