@@ -1342,6 +1342,13 @@ async function openCheckout(orderId){
   location.href=d.url;
 }
 async function afterOrderCreated(d,statusSel){
+  // Conta interna (produção da Ripfire): o servidor já aprovou sem cobrança.
+  if(d.internal){
+    const msg=`Pedido interno ${d.order_number} aprovado sem cobrança e enviado para a produção.`;
+    stat(statusSel,msg,true);
+    profileView='orders'; tab('profile'); stat('#profileNotice',msg,true);
+    return;
+  }
   // Admin logado: pode aprovar como teste, sem cobrança (vai pra produção marcado TESTE).
   // Sem conta de cliente não há como pagar: o pedido do Admin é sempre de teste.
   if(adminBuyer()||(staffArts()&&confirm(`Pedido ${d.order_number} criado (${money(d.total)}).\n\nVocê está logado como Admin. Aprovar como PEDIDO DE TESTE, sem cobrança?\n\nOK = aprovar como teste · Cancelar = seguir para o pagamento normal`))){
@@ -1727,6 +1734,7 @@ async function requestPremium(){
     if(r.status===401){ logoutCustomer(); openAuthModal(); }
     if(!r.ok) throw new Error(d.detail||'Erro');
     if(adminKey) loadOrders();
+    if(d.internal){ await refreshCustomer(); return {ok:true,msg:`Premium liberado sem cobrança (conta interna, pedido ${d.order_number}).`}; }
     if(staffArts()&&confirm(`Premium criado (${money(d.total)}).\n\nVocê está logado como Admin. Aprovar como TESTE, sem cobrança?\n\nOK = aprovar como teste · Cancelar = pagamento normal`)){
       try{ await admFetch(`/api/admin/orders/${d.id}/test-pay`,{method:'POST'}); await refreshCustomer();
         return {ok:true,msg:`Premium de teste liberado (pedido ${d.order_number}, sem cobrança).`}; }
@@ -2476,7 +2484,7 @@ function renderOrders(){
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}<small>${esc(orderLine(o))}</small></td>
         ${ADM.money?`<td><b>${money(o.total)}</b>${profit==null?'':`<small>custo ${money(o.cost)} · <span class="${profit<0?'neg':'pos'}">lucro ${money(profit)}</span></small>`}</td>`:''}
         <td>${prod?`<select class="adm-stage-sel st-${k}" data-stage="${o.id}" aria-label="Etapa do pedido ${esc(o.order_number)}">${STAGES.map(([sk,sl])=>`<option value="${sk}"${sk===k?' selected':''}>${sl}</option>`).join('')}</select>`
-          :`<span class="adm-pill st-${k}">${FILTER_LABEL[k]}</span>`}${o.payment_ref==='TESTE'?'<span class="adm-pill st-TESTE">TESTE</span>':''}${o.status==='CANCELADO'&&o.cancel_by?`<small>${o.payment_status==='REFUNDED'?'estornado · ':''}por ${esc(o.cancel_by)}${o.cancel_reason&&o.cancel_by!=='cliente'?` · ${esc(o.cancel_reason)}`:''}</small>`:''}${o.status!=='CANCELADO'&&o.stage_by?`<small>por ${esc(o.stage_by)}${o.stage_at?` · ${new Date(o.stage_at*1000).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}`:''}</small>`:''}</td>
+          :`<span class="adm-pill st-${k}">${FILTER_LABEL[k]}</span>`}${o.payment_ref==='TESTE'?'<span class="adm-pill st-TESTE">TESTE</span>':''}${o.payment_ref==='INTERNO'?'<span class="adm-pill st-INTERNO">INTERNO</span>':''}${o.status==='CANCELADO'&&o.cancel_by?`<small>${o.payment_status==='REFUNDED'?'estornado · ':''}por ${esc(o.cancel_by)}${o.cancel_reason&&o.cancel_by!=='cliente'?` · ${esc(o.cancel_reason)}`:''}</small>`:''}${o.status!=='CANCELADO'&&o.stage_by?`<small>por ${esc(o.stage_by)}${o.stage_at?` · ${new Date(o.stage_at*1000).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}`:''}</small>`:''}</td>
         <td class="adm-actions">${waCell(o)}${placementSides(o).length?`<button type="button" class="adm-btn sm adm-pos-btn" data-place="${o.id}" title="Onde o cliente posicionou o DTF na camisa">Ver posição</button>`:''}${adminRole==='admin'&&o.payment_status!=='PAID'&&o.status!=='CANCELADO'?`<button type="button" class="adm-btn sm" data-pay="${o.id}" data-num="${esc(o.order_number)}" title="Pagamento recebido fora do site">Marcar pago</button>`:''}
           ${adminRole==='admin'&&o.status!=='CANCELADO'?`<button type="button" class="adm-btn sm danger" data-cancel="${o.id}">Cancelar</button>`:''}
           ${adminRole==='admin'&&o.status==='CANCELADO'?`<button type="button" class="adm-btn sm danger" data-forget="${o.id}">Apagar</button>`:''}
@@ -2536,7 +2544,7 @@ function renderCustomers(){
   $('#customersCount').textContent=`${plural(ADM.customers.length,'conta','contas')} · ${prem} premium ativo${prem===1?'':'s'}`;
   $('#customersTable').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>Cliente</th><th>Telefone</th><th>Conta criada</th><th>Premium</th><th>Pedidos</th><th>Total pago</th><th></th></tr></thead><tbody>
     ${list.map(c=>{const wa=waLink(c.phone);return `<tr>
-      <td><b>${esc(c.full_name)}</b><small>${esc(c.email)}${c.google?' · Google':''}</small></td>
+      <td><b>${esc(c.full_name)}</b>${c.internal?' <span class="adm-pill st-INTERNO">Interna</span>':''}<small>${esc(c.email)}${c.google?' · Google':''}</small></td>
       <td>${c.phone?`${esc(formatPhoneBR(c.phone))}${wa?`<small><a href="${wa}" target="_blank" rel="noopener">WhatsApp</a></small>`:''}`:'–'}</td>
       <td>${fmtDate(c.created_at)}</td>
       <td>${c.premium_until>now?`<span class="adm-pill st-PREMIUM">até ${fmtDate(c.premium_until)}</span>`:c.premium_until?'<small>vencido</small>':'–'}</td>
@@ -2576,13 +2584,15 @@ function renderCustomerReport(){
   const D=CR.data; if(!D) return;
   const c=D.customer, now=Date.now()/1000, g=CR.group;
   const wa=waLink(c.phone);
-  $('#custReportHead').innerHTML=`<h3>${esc(c.full_name)}</h3><p>${esc(c.email)}${c.phone?` · ${esc(formatPhoneBR(c.phone))}`:''}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
+  $('#custReportHead').innerHTML=`<h3>${esc(c.full_name)}${c.internal?' <span class="adm-pill st-INTERNO">Conta interna</span>':''}</h3><p>${esc(c.email)}${c.phone?` · ${esc(formatPhoneBR(c.phone))}`:''}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
     · cliente desde ${fmtDate(c.created_at)}${c.premium_until>now?` · <span class="adm-pill st-PREMIUM">Premium até ${fmtDate(c.premium_until)}</span>`:''}</p>`;
   const since=CR.days?now-CR.days*86400:0;
   const list=D.orders.filter(o=>o.created_at>=since);
+  // Conta interna: os pedidos contam (metros, camisas, artes), mas não são valor pago.
   const bought=list.filter(o=>o.payment_status==='PAID'&&!o.test&&o.status!=='CANCELADO');
   const goods=bought.filter(o=>o.sale_type!=='PREMIUM_SUB');
-  const paidTotal=bought.reduce((a,o)=>a+o.total,0);
+  const paidTotal=bought.filter(o=>!o.internal).reduce((a,o)=>a+o.total,0);
+  const internalTotal=bought.filter(o=>o.internal).reduce((a,o)=>a+o.total,0);
   const meters=goods.reduce((a,o)=>a+o.meters,0), sheets=goods.filter(o=>o.meters>0).length;
   const shirtsN=goods.reduce((a,o)=>a+o.shirts.reduce((s,x)=>s+x.qty,0),0), shirtOrders=goods.filter(o=>o.shirts.length).length;
   const waiting=list.filter(o=>o.payment_status!=='PAID'&&o.status!=='CANCELADO').length;
@@ -2590,7 +2600,9 @@ function renderCustomerReport(){
   const card=(label,value,sub='',cls='')=>`<div class="adm-kpi ${cls}"><span>${label}</span><b>${value}</b>${sub?`<small>${sub}</small>`:''}</div>`;
   $('#custReportCards').innerHTML=[
     card('Pedidos feitos',list.filter(o=>o.sale_type!=='PREMIUM_SUB').length,`${goods.length} pagos · ${waiting} aguardando${D.cart.items?` · ${D.cart.items} no carrinho agora`:''}`),
-    card('Total pago',money(paidTotal),`ticket médio ${bought.length?money(paidTotal/bought.length):'–'}`,'money'),
+    internalTotal&&!paidTotal
+      ?card('Valor de referência',money(internalTotal),'pedidos internos, sem cobrança','money')
+      :card('Total pago',money(paidTotal),`ticket médio ${bought.filter(o=>!o.internal).length?money(paidTotal/bought.filter(o=>!o.internal).length):'–'}${internalTotal?` · ${money(internalTotal)} em pedidos internos`:''}`,'money'),
     card('Metros de DTF',fmtM(meters),sheets?`em ${plural(sheets,'chapa','chapas')}`:'nenhuma chapa no período'),
     card('Camisas compradas',shirtsN,shirtOrders?`em ${plural(shirtOrders,'pedido','pedidos')}`:'nenhuma no período'),
   ].join('');
@@ -2610,7 +2622,7 @@ function renderCustomerReport(){
   if(CR.days) for(let t=Date.now()-(CR.days-1)*864e5;t<=Date.now()+1;t+=864e5) R(periodKey(localDay(t),g));
   list.filter(o=>o.sale_type!=='PREMIUM_SUB').forEach(o=>R(periodKey(localDay(o.created_at*1000),g)).orders++);
   bought.forEach(o=>{const x=R(periodKey(localDay(o.created_at*1000),g)); if(o.sale_type!=='PREMIUM_SUB') x.paid++;
-    x.value+=o.total; x.meters+=o.meters; x.shirts+=o.shirts.reduce((s,y)=>s+y.qty,0);});
+    if(!o.internal) x.value+=o.total; x.meters+=o.meters; x.shirts+=o.shirts.reduce((s,y)=>s+y.qty,0);});
   const keys=Object.keys(rows).sort();
   if(keys.length) barChart($('#custReportChart'),keys.map(k=>periodLabel(k,g)),[{name:'Valor pago',color:'#9b59b6',values:keys.map(k=>rows[k].value)}],v=>money(v));
   else $('#custReportChart').innerHTML='';
@@ -2626,7 +2638,7 @@ function renderCustomerReport(){
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}${det?`<small>${det}</small>`:''}</td>
         <td><small>${o.arts.length?o.arts.map(esc).join('<br>'):'–'}</small></td>
         <td><b>${money(o.total)}</b></td>
-        <td><span class="adm-pill st-${k}">${FILTER_LABEL[k]||k}</span>${o.test?'<span class="adm-pill st-TESTE">TESTE</span>':''}</td></tr>`}).join('')}
+        <td><span class="adm-pill st-${k}">${FILTER_LABEL[k]||k}</span>${o.test?'<span class="adm-pill st-TESTE">TESTE</span>':''}${o.internal?'<span class="adm-pill st-INTERNO">INTERNO</span>':''}</td></tr>`}).join('')}
     </tbody></table>`:'<p class="adm-empty">Nenhum pedido no período.</p>';
 }
 
@@ -2638,12 +2650,14 @@ function openCustomerEdit(c){
   $('#custEditPhone').value=c.phone?formatPhoneBR(c.phone):''; $('#custEditCep').value=c.cep||'';
   $('#custEditNumber').value=c.address_number||''; $('#custEditDoc').value=c.document||'';
   $('#custEditGoogle').hidden=!c.google;
+  $('#custEditInternal').checked=!!c.internal;
   $('#custEditStatus').textContent=''; $('#custEditStatus').className='';
   $('#custEditClose').onclick=()=>$('#custEditModal').close();
   $('#custEditForm').onsubmit=async ev=>{
     ev.preventDefault();
     const body={full_name:$('#custEditName').value.trim(),email:$('#custEditEmail').value.trim(),phone:$('#custEditPhone').value.trim(),
-      cep:$('#custEditCep').value.trim(),address_number:$('#custEditNumber').value.trim(),document:$('#custEditDoc').value.trim()};
+      cep:$('#custEditCep').value.trim(),address_number:$('#custEditNumber').value.trim(),document:$('#custEditDoc').value.trim(),
+      internal:$('#custEditInternal').checked};
     try{ await admFetch(`/api/admin/customers/${encodeURIComponent(c.id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       $('#custEditModal').close(); loadCustomers(); }
     catch(e){ stat('#custEditStatus',e.message,false); }

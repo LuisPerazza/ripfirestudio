@@ -396,10 +396,10 @@ def order_text(order: dict, data: dict, sheet_name: str, arts: list[tuple[dict, 
         f"Total de peças: {total_qty}",
         "",
         "VALOR COBRADO",
-        "Pedido de teste: nada foi cobrado." if order.get("payment_ref") == "TESTE" else f"Total: {money(order.get('total'))}",
+        free_note(order) or f"Total: {money(order.get('total'))}",
     ]
-    if order.get("payment_ref") == "TESTE":
-        lines = ["*** PEDIDO DE TESTE - SEM COBRANCA ***", ""] + lines
+    if free_note(order):
+        lines = [free_banner(order), ""] + lines
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -468,6 +468,21 @@ SHIRT_SIDES = [  # arquivo que vem do site, nome na produção, cresce com o tam
     ("ARTE_PRODUCAO_MANGA_DIREITA", "MANGA_DIREITA", False),
     ("ARTE_PRODUCAO_MANGA_ESQUERDA", "MANGA_ESQUERDA", False),
 ]
+def free_note(order: dict) -> str:
+    """Pedido sem cobrança: teste do Admin ou conta interna da Ripfire."""
+    ref = order.get("payment_ref")
+    if ref == "TESTE":
+        return "Pedido de teste: nada foi cobrado."
+    if ref == "INTERNO":
+        return f"Pedido interno (produção Ripfire): sem cobrança. Valor de referência: {money(order.get('total'))}"
+    return ""
+
+
+def free_banner(order: dict) -> str:
+    return ("*** PEDIDO INTERNO RIPFIRE - SEM COBRANCA ***" if order.get("payment_ref") == "INTERNO"
+            else "*** PEDIDO DE TESTE - SEM COBRANCA ***")
+
+
 SIDE_LABEL = {"FRENTE": "Frente", "COSTAS": "Costas", "MANGA_DIREITA": "Manga direita",
               "MANGA_ESQUERDA": "Manga esquerda"}
 SALE_LABEL = {"FINISHED_SHIRT": "CAMISETA PRONTA", "DTF_PLUS_SHIRT": "DTF + CAMISETA"}
@@ -626,10 +641,9 @@ def shirt_text(order, data, product, sizes, art_rows, sleeve_rows) -> str:
     for side, w, h, q, fname in sleeve_rows:
         lines.append(f"{SIDE_LABEL[side]} (todos os tamanhos): {cm(w)} x {cm(h)} cm - {q} un. - {fname}")
     lines.append(shirt_sheet_note(sizes))
-    if order.get("payment_ref") == "TESTE":
-        lines = ["*** PEDIDO DE TESTE - SEM COBRANCA ***", ""] + lines
-    lines += ["", "VALOR COBRADO", "Pedido de teste: nada foi cobrado." if order.get("payment_ref") == "TESTE"
-              else f"Total: {money(order.get('total'))}"]
+    if free_note(order):
+        lines = [free_banner(order), ""] + lines
+    lines += ["", "VALOR COBRADO", free_note(order) or f"Total: {money(order.get('total'))}"]
     return "\r\n".join(lines) + "\r\n"
 
 

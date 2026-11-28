@@ -283,6 +283,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT NOT NULL DEFAULT 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_hidden INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cart_id TEXT;
+-- Conta interna (produção da Ripfire): pedidos aprovados sem cobrança, payment_ref INTERNO.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS internal INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS orders_cart_idx ON orders (cart_id);
 
 CREATE TABLE IF NOT EXISTS cart_items (

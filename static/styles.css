@@ -869,3 +869,9 @@ html[data-theme="dark"] .adm-cust-head p{color:#a8a8b0}
 .cookie-banner:has(.cookie-details:not([hidden])){flex-wrap:wrap;max-width:760px;padding:12px 14px}
 @media (max-width:640px){.cookie-banner{left:8px;right:8px;bottom:8px;flex-wrap:wrap;padding:8px 10px;gap:6px}
   .cookie-text{flex-basis:100%}.cookie-actions{width:100%}.cookie-actions button{flex:1;padding:6px 4px}}
+
+/* Conta interna (produção da Ripfire) */
+.adm-pill.st-INTERNO{background:#e3f1ff;color:#0b4f8a;margin-left:4px}
+html[data-theme="dark"] .adm-pill.st-INTERNO{background:#12304d;color:#9ccbff}
+.adm-internal-check{margin:14px 0 6px!important;font-size:13px;line-height:1.45;align-items:flex-start!important;gap:8px}
+.adm-internal-check input{width:auto;margin-top:3px}

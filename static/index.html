@@ -6,7 +6,7 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=87">
+  <link rel="stylesheet" href="/static/styles.css?v=88">
   <link rel="stylesheet" href="/static/dark.css?v=26">
   <script src="/static/theme.js?v=1"></script>
 </head>
@@ -684,6 +684,7 @@
       <label><span class="adm-label">Número</span><input id="custEditNumber" maxlength="20"></label>
     </div>
     <label><span class="adm-label">CPF/CNPJ</span><input id="custEditDoc" inputmode="numeric" maxlength="18"></label>
+    <label class="check adm-internal-check"><input type="checkbox" id="custEditInternal"> <span><b>Conta interna</b> · pedidos aprovados na hora, sem cobrança, e enviados para a produção. Ficam fora da receita do Painel, mas contam no painel do cliente (metros, camisas, artes).</span></label>
     <button class="primary full">Salvar</button>
     <div id="custEditStatus" role="status" aria-live="polite"></div>
   </form>
@@ -729,7 +730,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=93"></script>
+<script src="/static/app.js?v=94"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

@@ -316,6 +316,9 @@ def init_db():
             # Quando aceitou Termos e Política (LGPD: a loja precisa provar o aceite).
             # 0 = conta de antes desse registro.
             con.execute("ALTER TABLE customers ADD COLUMN terms_accepted_at REAL NOT NULL DEFAULT 0")
+        if "internal" not in customer_cols:
+            # Conta interna (produção da Ripfire): pedidos aprovados sem cobrança (payment_ref INTERNO).
+            con.execute("ALTER TABLE customers ADD COLUMN internal INTEGER NOT NULL DEFAULT 0")
 
         cols ={r["name"] for r in con.execute("PRAGMA table_info(orders)").fetchall()}
         if "payment_status" not in cols:
@@ -1413,6 +1416,11 @@ def cancel_stale_orders():
         )
 
 
+# Pagamentos que não são venda: teste do Admin e pedidos da conta interna.
+# Ficam fora da receita do Painel e não mandam evento de compra pro GA/Meta.
+NO_SALE_REFS = ("TESTE", "INTERNO")
+
+
 def mark_order_paid(order_id: str, payment_ref: str | None = None, method: str = "") -> str | None:
     """Pagamento aprovado (Admin, webhook ou retorno do Mercado Pago). Só o
     primeiro aviso muda o status: o provedor repete o webhook, e um pedido
@@ -1423,7 +1431,7 @@ def mark_order_paid(order_id: str, payment_ref: str | None = None, method: str =
                payment_ref=COALESCE(?, payment_ref), payment_method=? WHERE id=? AND payment_status!='PAID'""",
             (payment_ref, method, order_id)
         ).rowcount
-    if newly_paid and payment_ref != "TESTE":
+    if newly_paid and payment_ref not in NO_SALE_REFS:
         # Em segundo plano: o webhook do Mercado Pago tem 22 s pra receber o 200.
         threading.Thread(target=send_server_purchase, args=(order_id,), daemon=True).start()
     return finish_paid_order(order_id)
@@ -2926,6 +2934,9 @@ def subscribe_premium(
             if attempt:
                 raise
             order_number = f"{order_number}-{uuid.uuid4().hex[:4]}"
+    if customer.get("internal"):  # conta interna: premium liberado sem cobrança
+        mark_order_paid(oid, "INTERNO", "interno")
+        return {"ok": True, "id": oid, "order_number": order_number, "total": price, "days": days, "internal": True}
     return {"ok": True, "id": oid, "order_number": order_number, "total": price, "days": days}
 
 
@@ -3508,8 +3519,12 @@ def cart_checkout(buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, A
             print(f"[carrinho] pedido.json do pedido {number} não foi atualizado: {exc}")
         if item["sale_type"] == "DTF_ONLY":
             write_dtf_report(number, item["customer_name"], data.get("sources") or [])
+    internal = bool(buyer.get("internal"))
+    if internal:  # conta interna: aprovado sem cobrança, vai direto pra produção
+        for item, _number, _data in placed:
+            mark_order_paid(item["id"], "INTERNO", "interno")
     return {"ok": True, "id": placed[0][0]["id"], "ids": [p[0]["id"] for p in placed], "order_number": base,
-            "items": len(placed), "status": "AGUARDANDO_PAGAMENTO",
+            "internal": internal, "items": len(placed), "status": "LIBERADO_PRODUCAO" if internal else "AGUARDANDO_PAGAMENTO",
             "total": round(sum(float(p[0]["total"]) for p in placed), 2)}
 
 
@@ -4037,7 +4052,7 @@ def admin_save_costs(payload: dict[str, Any]) -> dict[str, Any]:
 def admin_customers() -> list[dict[str, Any]]:
     with db() as con:
         rows = con.execute(
-            """SELECT c.id, c.created_at, c.email, c.full_name, c.phone, c.premium_until,
+            """SELECT c.id, c.created_at, c.email, c.full_name, c.phone, c.premium_until, c.internal,
                       c.cep, c.address_number, c.document,
                       CASE WHEN c.google_sub IS NULL THEN 0 ELSE 1 END AS google,
                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id) AS orders,
@@ -4054,7 +4069,7 @@ def admin_customer_report(customer_id: str) -> dict[str, Any]:
     cor e tamanho, artes usadas e valor. O navegador filtra o período e agrupa."""
     with db() as con:
         cust = con.execute(
-            "SELECT id, created_at, email, full_name, phone, premium_until FROM customers WHERE id=?",
+            "SELECT id, created_at, email, full_name, phone, premium_until, internal FROM customers WHERE id=?",
             (customer_id,)).fetchone()
         if not cust:
             raise HTTPException(404, "Cliente não encontrado.")
@@ -4092,7 +4107,7 @@ def admin_customer_report(customer_id: str) -> dict[str, Any]:
         orders.append({
             "id": r["id"], "order_number": r["order_number"], "created_at": r["created_at"],
             "sale_type": r["sale_type"], "status": r["status"], "payment_status": r["payment_status"],
-            "test": r.get("payment_ref") == "TESTE", "stage": r.get("stage") or "", "total": float(r["total"] or 0),
+            "test": r.get("payment_ref") == "TESTE", "internal": r.get("payment_ref") == "INTERNO", "stage": r.get("stage") or "", "total": float(r["total"] or 0),
             "meters": round(float(design.get("height_cm") or 0) / 100, 2) if r["sale_type"] == "DTF_ONLY" else 0,
             "shirts": shirts, "arts": art_labels(data),
         })
@@ -4106,6 +4121,7 @@ class AdminCustomerUpdate(BaseModel):
     cep: str = ""
     address_number: str = ""
     document: str = ""
+    internal: bool | None = None  # conta interna (pedidos sem cobrança); None = não mexe
 
 
 @app.patch("/api/admin/customers/{customer_id}", dependencies=[Depends(require_admin)])
@@ -4123,6 +4139,8 @@ def admin_update_customer(customer_id: str, payload: AdminCustomerUpdate) -> dic
             "UPDATE customers SET full_name=?, email=?, phone=?, cep=?, address_number=?, document=? WHERE id=?",
             (profile["full_name"], email, profile["phone"], profile["cep"], profile["address_number"],
              profile["document"], customer_id))
+        if payload.internal is not None:
+            con.execute("UPDATE customers SET internal=? WHERE id=?", (1 if payload.internal else 0, customer_id))
     return {"ok": True}
 
 
@@ -4162,12 +4180,12 @@ def admin_dashboard(days: int = 30) -> dict[str, Any]:
                FROM cart_items WHERE customer_id NOT LIKE 'admin-%' GROUP BY customer_id ORDER BY MAX(created_at) DESC""")]
         orders = [dict(r) for r in con.execute(
             f"""SELECT {day_expr} AS day, created_at, sale_type, payment_status, status, stage, total, data_json, payment_method
-                FROM orders WHERE created_at >= ? AND COALESCE(payment_ref,'') != 'TESTE'""", (since_ts,))]
+                FROM orders WHERE created_at >= ? AND COALESCE(payment_ref,'') NOT IN ('TESTE','INTERNO')""", (since_ts,))]
         # Meta do mês: o que entrou (pago) desde o dia 1, no fuso da loja, fora os testes.
         month_start = time.mktime(time.localtime()[:2] + (1, 0, 0, 0, 0, 0, -1))
         month_revenue = con.execute(
             """SELECT COALESCE(SUM(total),0) AS v FROM orders WHERE created_at >= ? AND payment_status='PAID'
-               AND COALESCE(payment_ref,'') != 'TESTE'""", (month_start,)).fetchone()["v"]
+               AND COALESCE(payment_ref,'') NOT IN ('TESTE','INTERNO')""", (month_start,)).fetchone()["v"]
         totals = con.execute(
             """SELECT (SELECT COUNT(*) FROM customers) AS customers,
                       (SELECT COUNT(*) FROM customers WHERE premium_until > ?) AS premium_active,
