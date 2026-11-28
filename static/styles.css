@@ -875,3 +875,10 @@ html[data-theme="dark"] .adm-cust-head p{color:#a8a8b0}
 html[data-theme="dark"] .adm-pill.st-INTERNO{background:#12304d;color:#9ccbff}
 .adm-internal-check{margin:14px 0 6px!important;font-size:13px;line-height:1.45;align-items:flex-start!important;gap:8px}
 .adm-internal-check input{width:auto;margin-top:3px}
+
+/* Lixeira na caixa "Sua imagem": tira a arte escolhida para puxar outra */
+.gang-drop-clear{display:none;position:absolute;top:8px;right:8px;z-index:3;width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;background:#fff;color:#b3261e;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.gang-drop.has-file .gang-drop-clear{display:inline-flex}
+.gang-drop-clear:hover{background:#fbeceb;border-color:#b3261e}
+html[data-theme="dark"] .gang-drop-clear{background:#232326;border-color:#3a3a40;color:#ff8a80}
+html[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}

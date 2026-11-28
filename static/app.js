@@ -544,6 +544,7 @@ function bind(){
   };
   canvas.onpointerdown=pointerDown;canvas.onpointermove=pointerMove;window.onpointerup=()=>{dragging=null;if(shirtResize){canvas.hasPointerCapture(shirtResize.pointerId)&&canvas.releasePointerCapture(shirtResize.pointerId);shirtResize=null}};
   $('#checkoutBtn').onclick=createOrder;$('#refreshOrders').onclick=enterAdmin;
+  $('#gangDropClear').onclick=ev=>{ev.preventDefault();ev.stopPropagation();clearGangPending();stat('#gangAddStatus','',true);};
   $('#gangUpload').onchange=onGangUpload;$('#gangAddBtn').onclick=addGangImage;$('#gangAuto').onclick=()=>autoArrangeGang(true);$('#gangReorganize').onclick=()=>autoArrangeGang(true);
   $('#gangGenerateAI').onclick=generateGangAI;
   const gangDropEl=$('#gangDrop');
@@ -1825,7 +1826,8 @@ async function useLibraryArt(ref,btn){
 let apView={side:'free',subId:null}, apQuery='';
 async function openArtPicker(){
   const dlg=$('#artPickerModal');
-  apView.subId=null; apQuery=''; $('#apStatus').textContent='';
+  // Reabre no mesmo lado e na mesma pasta da última arte escolhida.
+  $('#apStatus').textContent='';
   const dtf=$('#saleType').value==='DTF_ONLY';
   $('#apSubtitle').textContent=dtf?'Escolha uma arte e ela entra na sua chapa de DTF.':'Escolha uma arte e ela vai direto pra sua camisa.';
   renderArtPicker();
@@ -3097,6 +3099,14 @@ async function handleGangFile(f){
   }catch(e){ console.error(e); stat('#gangAddStatus',e.message||'Não foi possível abrir esse arquivo.',false); }
 }
 let gangPendingSource=null; // {file, kind, widthCm} do arquivo que o cliente escolheu
+// Esvazia a caixa "Sua imagem" (depois de adicionar, ou na lixeira para escolher outra).
+function clearGangPending(){
+  gangPendingImg=null; gangPendingSource=null;
+  $('#gangUpload').value=''; $('#gangWidthCm').value=''; $('#gangHeightCm').value='';
+  ['ratio','pendingUrl','pendingName','pendingPremium'].forEach(k=>delete $('#gangWidthCm').dataset[k]);
+  $('#gangDrop').classList.remove('has-file');
+  $('#gangDropImg').src=''; $('#gangDropName').textContent='';
+}
 function handleGangImageURL(url,name,premiumId=null,source=null){
   const img=new Image();
   img.crossOrigin='anonymous';
@@ -3163,12 +3173,7 @@ function addGangImage(){
     kind:gangPendingSource?gangPendingSource.kind:'png'
   };
   gangItems.push(newItem);
-  gangPendingImg=null; gangPendingSource=null;
-  $('#gangUpload').value=''; $('#gangWidthCm').value=''; $('#gangHeightCm').value=''; $('#gangQty').value=1;
-  delete $('#gangWidthCm').dataset.ratio;
-  $('#gangDrop').classList.remove('has-file');
-  $('#gangDropImg').src='';
-  $('#gangDropName').textContent='';
+  clearGangPending(); $('#gangQty').value=1;
   stat('#gangAddStatus','Imagem adicionada à chapa.',true);
   renderGangList();
   appendGangPieces(newItem);
