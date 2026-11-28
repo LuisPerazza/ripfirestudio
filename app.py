@@ -115,6 +115,10 @@ def cloud_put_dir(folder: Path):
         STORE.upload_dir(folder)
 
 
+_download_locks: dict[str, threading.Lock] = {}
+_download_locks_guard = threading.Lock()
+
+
 def cloud_get(path: Path | str) -> bool:
     """True se o arquivo está no disco (baixando do Storage se precisar)."""
     path = Path(path)
@@ -122,11 +126,18 @@ def cloud_get(path: Path | str) -> bool:
         return True
     if not STORE:
         return False
-    try:
-        return STORE.download(path)
-    except (cloud_storage.StorageError, ValueError) as exc:
-        print(f"[storage] {exc}")
-        return False
+    # Dois pedidos do mesmo arquivo ao mesmo tempo: um baixa, o outro espera
+    # (antes os dois escreviam o mesmo .baixando e um deles dava erro 500).
+    with _download_locks_guard:
+        lock = _download_locks.setdefault(str(path), threading.Lock())
+    with lock:
+        if path.is_file():
+            return True
+        try:
+            return STORE.download(path)
+        except (cloud_storage.StorageError, ValueError) as exc:
+            print(f"[storage] {exc}")
+            return False
 
 
 def cloud_get_dir(folder: Path | str):
@@ -1026,6 +1037,7 @@ async def save_upload(upload: UploadFile, path: Path):
 # O acesso (free/premium) fica na categoria ou subcategoria onde a arte está.
 LIBRARY_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 THUMB_PX = 600  # prévia dos cartões (pública)
+THUMB_LOCK = threading.Lock()
 
 
 def digital_cfg() -> dict[str, Any]:
@@ -1047,13 +1059,20 @@ def library_art(art_id: str) -> dict[str, Any]:
 def library_preview(art: dict[str, Any]) -> Path:
     """Prévia reduzida (webp, mantém a transparência), gerada uma vez e guardada em cache."""
     dest = DIGITAL_CACHE_DIR / f"lib_{art['id']}_{THUMB_PX}.webp"
-    if not cloud_get(dest):
-        if not cloud_get(art["file_path"]):
-            raise HTTPException(404, "Arquivo da arte não encontrado.")
-        with Image.open(art["file_path"]) as im:
-            small = im.convert("RGBA")
-        small.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.LANCZOS)
-        small.save(dest, "WEBP", quality=88)
+    if cloud_get(dest):
+        return dest
+    # Uma miniatura por vez: com 512 MB no servidor, duas artes grandes ao mesmo
+    # tempo derrubavam o site (e a miniatura nunca ficava salva, então caía de novo).
+    with THUMB_LOCK:
+        if not cloud_get(dest):
+            if not cloud_get(art["file_path"]):
+                raise HTTPException(404, "Arquivo da arte não encontrado.")
+            # Reduz antes de converter: converter o original para RGBA primeiro
+            # usava até 4x o tamanho da imagem (PNG de paleta de 9000 px: ~900 MB).
+            with Image.open(art["file_path"]) as im:
+                im.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.LANCZOS, reducing_gap=2.0)
+                small = im.convert("RGBA")
+            small.save(dest, "WEBP", quality=88)
         try:
             cloud_put(dest)  # a próxima vez não precisa baixar o original
         except cloud_storage.StorageError as exc:
