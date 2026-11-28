@@ -35,12 +35,15 @@ class StorageError(RuntimeError):
 
 
 def encode_part(name: str) -> str:
-    """Uma parte do caminho sem acento nem espaço: "João" -> "Jo~C3~A3o"."""
-    return urllib.parse.quote(name, safe="-_.").replace("%", "~")
+    """Uma parte do caminho sem acento nem espaço: "João" -> "Jo!C3!A3o".
+    O Supabase só aceita letras sem acento, números e alguns símbolos na chave
+    (o "~" que era usado aqui é recusado: "Invalid key"). O "!" é aceito e o
+    quote nunca o deixa passar sozinho, então a volta é exata."""
+    return urllib.parse.quote(name, safe="-_.").replace("%", "!").replace("~", "!7E")
 
 
 def decode_part(name: str) -> str:
-    return urllib.parse.unquote(name.replace("~", "%"))
+    return urllib.parse.unquote(name.replace("!", "%"))
 
 
 class SupabaseStorage:
