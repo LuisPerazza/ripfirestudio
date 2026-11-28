@@ -1038,6 +1038,14 @@ async def save_upload(upload: UploadFile, path: Path):
 LIBRARY_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 THUMB_PX = 600  # prévia dos cartões (pública)
 THUMB_LOCK = threading.Lock()
+# Acima disso o servidor (512 MB) não abre a arte para fazer a miniatura: quem faz
+# é o navegador do Admin (no envio, ou na aba Artes para as que faltam).
+THUMB_SERVER_MAX_PX = 25_000_000
+THUMB_PLACEHOLDER = BASE / "static" / "img" / "arte-sem-previa.webp"
+
+
+class ThumbTooBig(Exception):
+    pass
 
 
 def digital_cfg() -> dict[str, Any]:
@@ -1070,6 +1078,8 @@ def library_preview(art: dict[str, Any]) -> Path:
             # Reduz antes de converter: converter o original para RGBA primeiro
             # usava até 4x o tamanho da imagem (PNG de paleta de 9000 px: ~900 MB).
             with Image.open(art["file_path"]) as im:
+                if im.width * im.height > THUMB_SERVER_MAX_PX:  # só lê o cabeçalho até aqui
+                    raise ThumbTooBig()
                 im.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.LANCZOS, reducing_gap=2.0)
                 small = im.convert("RGBA")
             small.save(dest, "WEBP", quality=88)
@@ -2651,10 +2661,41 @@ def get_library_arts(category_id: str) -> list[dict[str, Any]]:
 
 @app.get("/api/library/arts/{art_id}/thumb")
 def library_art_thumb(art_id: str):
-    return FileResponse(
-        library_preview(library_art(art_id)), media_type="image/webp",
-        headers={"Cache-Control": "max-age=86400"}
-    )
+    try:
+        path = library_preview(library_art(art_id))
+    except ThumbTooBig:
+        # Arte grande demais para o servidor: prévia provisória, sem cache, até o
+        # navegador do Admin mandar a miniatura (POST .../thumb).
+        return FileResponse(THUMB_PLACEHOLDER, media_type="image/webp",
+                            headers={"Cache-Control": "no-store", "X-Thumb-Missing": "1"})
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.post("/api/admin/library/arts/{art_id}/thumb", dependencies=[Depends(require_admin)])
+async def upload_library_thumb(art_id: str, thumb: UploadFile = File(...)) -> dict[str, Any]:
+    """Miniatura feita no navegador do Admin (a arte original é grande demais pro servidor)."""
+    library_art(art_id)  # 404 se não existe
+    data = await thumb.read(3 * 1024 * 1024 + 1)
+    if len(data) > 3 * 1024 * 1024:
+        raise HTTPException(400, "Miniatura grande demais.")
+    import io
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.width > 1200 or im.height > 1200:
+                raise HTTPException(400, "Miniatura grande demais.")
+            small = im.convert("RGBA")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "Arquivo de miniatura inválido.")
+    small.thumbnail((THUMB_PX, THUMB_PX), Image.Resampling.LANCZOS)
+    dest = DIGITAL_CACHE_DIR / f"lib_{art_id}_{THUMB_PX}.webp"
+    small.save(dest, "WEBP", quality=88)
+    try:
+        cloud_put(dest)
+    except cloud_storage.StorageError as exc:
+        print(f"[storage] miniatura não salva: {exc}")
+    return {"ok": True}
 
 
 def admin_from_headers(request: Request, x_admin_token: str | None) -> dict[str, Any] | None:
@@ -2792,6 +2833,7 @@ async def upload_library_arts(
     if not folder["parent_id"]:
         raise HTTPException(400, "Envie as artes para uma pasta, não direto no lado.")
     saved, skipped = 0, []
+    saved_ids: list[dict[str, str]] = []
     for upload in files:
         filename = upload.filename or ""
         ext = Path(filename).suffix.lower()
@@ -2823,7 +2865,8 @@ async def upload_library_arts(
                 (aid, time.time(), category_id, Path(filename).stem.strip() or "Sem título", str(dest))
             )
         saved += 1
-    return {"ok": True, "saved": saved, "skipped": skipped}
+        saved_ids.append({"id": aid, "filename": filename})
+    return {"ok": True, "saved": saved, "skipped": skipped, "ids": saved_ids}
 
 
 @app.delete("/api/admin/library/arts/{art_id}", dependencies=[Depends(require_admin)])

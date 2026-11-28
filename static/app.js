@@ -1707,6 +1707,7 @@ async function renderLibArts(cat){
   $$('#libArts [data-lib-del]').forEach(b=>b.onclick=()=>deleteLibraryArt(b.dataset.libDel));
   // Sem "salvar imagem como" nas bloqueadas (é só a prévia, mas não precisa facilitar).
   $$('#libArts .locked img').forEach(img=>img.oncontextmenu=ev=>ev.preventDefault());
+  if(staffArts()) fixMissingThumbs(arts); // Admin navegando: completa as prévias que faltam
 }
 function renderLibraryPremium(){
   const box=$('#libraryPremium'), n=premiumNotice;
@@ -2746,6 +2747,7 @@ async function renderLibraryAdminArts(c){
       <figcaption title="${esc(a.name)}">${esc(a.name)}</figcaption><button type="button" data-lib-del="${a.id}" aria-label="Excluir ${esc(a.name)}" title="Excluir">🗑</button></figure>`).join('')
     ||'<p class="adm-empty">Nenhuma arte nesta pasta. Envie pela área acima.</p>';
   $$('#libAdminArts [data-lib-del]').forEach(b=>b.onclick=()=>deleteLibraryArt(b.dataset.libDel));
+  fixMissingThumbs(arts);
 }
 async function createLibraryCategory(ev){
   ev.preventDefault();
@@ -2756,6 +2758,36 @@ async function createLibraryCategory(ev){
   }catch(e){ stat('#libCatStatus',e.message,false); }
 }
 function uploadLibraryArts(ev){ ev.preventDefault(); }
+// Miniatura feita aqui no navegador: a arte original (PNG de impressão) pode ser
+// grande demais para o servidor abrir com os 512 MB que ele tem.
+async function makeArtThumb(blob){
+  const bmp=await createImageBitmap(blob);
+  const k=Math.min(1,600/Math.max(bmp.width,bmp.height)), w=Math.max(1,Math.round(bmp.width*k)), h=Math.max(1,Math.round(bmp.height*k));
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+  const cx=cv.getContext('2d'); cx.imageSmoothingQuality='high'; cx.drawImage(bmp,0,0,w,h); bmp.close&&bmp.close();
+  return await new Promise(r=>cv.toBlob(r,'image/webp',0.88));
+}
+async function sendArtThumb(id,blob){
+  const fd=new FormData(); fd.append('thumb',await makeArtThumb(blob),'thumb.webp');
+  await libAdminFetch(`/api/admin/library/arts/${id}/thumb`,{method:'POST',body:fd});
+}
+// Artes antigas sem miniatura (o servidor responde com X-Thumb-Missing): uma de cada vez.
+let fixingThumbs=false;
+async function fixMissingThumbs(arts){
+  if(fixingThumbs) return; fixingThumbs=true;
+  try{
+    for(const a of arts){
+      const r=await fetch(`/api/library/arts/${a.id}/thumb`,{cache:'no-store'}).catch(()=>null);
+      if(!r||r.headers.get('X-Thumb-Missing')!=='1') continue;
+      try{
+        const f=await fetch(`/api/library/arts/${a.id}/file`,{headers:adminHeaders()});
+        if(!f.ok) continue;
+        await sendArtThumb(a.id,await f.blob());
+        $$(`img[src^="/api/library/arts/${a.id}/thumb"]`).forEach(img=>img.src=`/api/library/arts/${a.id}/thumb?v=${Date.now()}`);
+      }catch(e){ console.warn('miniatura',a.id,e); }
+    }
+  }finally{ fixingThumbs=false; }
+}
 async function uploadLibraryFiles(files){
   const target=ADM.libSel;
   files=files.filter(f=>/^image\//.test(f.type));
@@ -2766,6 +2798,8 @@ async function uploadLibraryFiles(files){
   stat('#libUploadStatus',`Enviando ${plural(files.length,'arte','artes')}...`,true);
   try{
     const d=await libAdminFetch('/api/admin/library/arts',{method:'POST',body:fd});
+    stat('#libUploadStatus',`${d.saved} ${d.saved===1?'arte enviada':'artes enviadas'}${d.skipped.length?`. Ignorados: ${d.skipped.join(', ')}`:''}. Gerando as prévias...`,true);
+    for(const s of d.ids||[]){ const f=files.find(x=>x.name===s.filename); if(f) await sendArtThumb(s.id,f).catch(e=>console.warn('miniatura',e)); }
     stat('#libUploadStatus',`${d.saved} ${d.saved===1?'arte enviada':'artes enviadas'}${d.skipped.length?`. Ignorados: ${d.skipped.join(', ')}`:''}.`,true);
     delete libArts[target]; await loadLibrary();
   }catch(e){ stat('#libUploadStatus',e.message,false); }
