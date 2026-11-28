@@ -4005,6 +4005,57 @@ def admin_customers() -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+@app.get("/api/admin/customers/{customer_id}/report", dependencies=[Depends(require_admin)])
+def admin_customer_report(customer_id: str) -> dict[str, Any]:
+    """Painel de um cliente: cada pedido com metros de DTF, camisas por modelo,
+    cor e tamanho, artes usadas e valor. O navegador filtra o período e agrupa."""
+    with db() as con:
+        cust = con.execute(
+            "SELECT id, created_at, email, full_name, phone, premium_until FROM customers WHERE id=?",
+            (customer_id,)).fetchone()
+        if not cust:
+            raise HTTPException(404, "Cliente não encontrado.")
+        cust = dict(cust)
+        rows = [dict(r) for r in customer_orders(con, cust)]
+        lib = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM library_arts")}
+        cat = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM artworks")}
+        cart = con.execute("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS v FROM cart_items WHERE customer_id=?",
+                           (customer_id,)).fetchone()
+
+    def art_labels(data: dict[str, Any]) -> list[str]:
+        out: list[str] = []
+        for key in ("sources", "sources_front", "sources_back", "sources_sleeve_right", "sources_sleeve_left"):
+            for src in data.get(key) or []:
+                if src.get("premium_id"):
+                    out.append(lib.get(src["premium_id"]) or "Arte da biblioteca (removida)")
+                elif src.get("artwork_id"):
+                    out.append(cat.get(src["artwork_id"]) or "Arte do catálogo")
+                elif src.get("type") == "text" or src.get("origin") == "TEXT":
+                    out.append(f'Texto "{(src.get("text") or "").strip()[:40]}"')
+                else:
+                    out.append(f'Arte enviada: {src["name"]}' if src.get("name") else "Arte enviada pelo cliente")
+        return out
+
+    orders = []
+    for r in rows:
+        try:
+            data = json.loads(r.get("data_json") or "{}")
+        except ValueError:
+            data = {}
+        product = data.get("product") or {}
+        design = data.get("design") or {}
+        shirts = [{"model": product.get("shirt_model") or "", "color": product.get("color") or "", "size": size, "qty": int(qty)}
+                  for size, qty in (product.get("sizes") or {}).items() if str(qty).isdigit() and int(qty) > 0]
+        orders.append({
+            "id": r["id"], "order_number": r["order_number"], "created_at": r["created_at"],
+            "sale_type": r["sale_type"], "status": r["status"], "payment_status": r["payment_status"],
+            "test": r.get("payment_ref") == "TESTE", "stage": r.get("stage") or "", "total": float(r["total"] or 0),
+            "meters": round(float(design.get("height_cm") or 0) / 100, 2) if r["sale_type"] == "DTF_ONLY" else 0,
+            "shirts": shirts, "arts": art_labels(data),
+        })
+    return {"customer": cust, "orders": orders, "cart": {"items": cart["n"], "total": float(cart["v"])}}
+
+
 class AdminCustomerUpdate(BaseModel):
     full_name: str
     email: str

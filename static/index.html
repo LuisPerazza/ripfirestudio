@@ -6,7 +6,7 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=84">
+  <link rel="stylesheet" href="/static/styles.css?v=85">
   <link rel="stylesheet" href="/static/dark.css?v=26">
   <script src="/static/theme.js?v=1"></script>
 </head>
@@ -391,9 +391,35 @@
 
       <!-- Clientes -->
       <section class="adm-pane" data-pane="customers" hidden>
-        <div class="adm-toolbar"><input id="customersSearch" class="adm-search" type="search" placeholder="Buscar por nome, e-mail ou telefone" aria-label="Buscar cliente">
-          <span id="customersCount" class="adm-count"></span></div>
-        <div id="customersTable" class="adm-table-wrap"></div>
+        <div id="customersList">
+          <div class="adm-toolbar"><input id="customersSearch" class="adm-search" type="search" placeholder="Buscar por nome, e-mail ou telefone" aria-label="Buscar cliente">
+            <span id="customersCount" class="adm-count"></span></div>
+          <div id="customersTable" class="adm-table-wrap"></div>
+        </div>
+        <!-- Painel de um cliente (botão "Ver painel" na lista) -->
+        <div id="custReport" hidden>
+          <button type="button" id="custReportBack" class="adm-btn sm">← Voltar aos clientes</button>
+          <div id="custReportHead" class="adm-cust-head"></div>
+          <div class="adm-toolbar">
+            <div class="adm-seg" role="group" aria-label="Período do cliente">
+              <button type="button" data-cdays="1">1 dia</button><button type="button" data-cdays="7">7 dias</button>
+              <button type="button" data-cdays="15">15 dias</button><button type="button" data-cdays="90">3 meses</button>
+              <button type="button" data-cdays="180">6 meses</button><button type="button" data-cdays="270">9 meses</button>
+              <button type="button" data-cdays="365">12 meses</button><button type="button" data-cdays="0" class="on">Tudo</button>
+            </div>
+            <div class="adm-seg" role="group" aria-label="Agrupar por">
+              <button type="button" data-cgroup="day">Dia</button><button type="button" data-cgroup="week">Semana</button><button type="button" data-cgroup="month" class="on">Mês</button>
+            </div>
+          </div>
+          <div id="custReportCards" class="adm-cards adm-cards4"></div>
+          <div class="adm-two">
+            <div class="adm-card"><h3>Camisas por modelo e tamanho</h3><div id="custReportShirts" class="adm-table-wrap"></div></div>
+            <div class="adm-card"><h3>Artes usadas</h3><div id="custReportArts" class="adm-table-wrap"></div></div>
+          </div>
+          <div class="adm-card"><h3>Valor pago por período</h3><div id="custReportChart" class="adm-chart"></div><div id="custReportPeriods" class="adm-table-wrap"></div></div>
+          <div class="adm-card"><h3>Pedidos</h3><div id="custReportOrders" class="adm-table-wrap"></div>
+            <p class="adm-note">Metros, camisas, artes e valores contam só pedidos pagos (sem os de teste). A lista mostra todos os pedidos do período.</p></div>
+        </div>
       </section>
 
       <!-- Custos -->
@@ -704,7 +730,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=90"></script>
+<script src="/static/app.js?v=91"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

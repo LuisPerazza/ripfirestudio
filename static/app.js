@@ -2523,6 +2523,7 @@ function renderOrders(){
 
 /* ---------- Clientes ---------- */
 async function loadCustomers(){
+  closeCustomerReport();
   try{ ADM.customers=await admFetch('/api/admin/customers'); }
   catch(e){ $('#customersTable').innerHTML=`<p class="error">${esc(e.message)}</p>`; return; }
   renderCustomers();
@@ -2539,16 +2540,93 @@ function renderCustomers(){
       <td>${fmtDate(c.created_at)}</td>
       <td>${c.premium_until>now?`<span class="adm-pill st-PREMIUM">até ${fmtDate(c.premium_until)}</span>`:c.premium_until?'<small>vencido</small>':'–'}</td>
       <td>${c.orders}</td><td>${money(c.spent)}</td>
-      <td class="adm-actions"><button type="button" class="adm-btn sm" data-custedit="${c.id}">Editar</button>
+      <td class="adm-actions"><button type="button" class="adm-btn sm" data-custreport="${c.id}">Ver painel</button>
+        <button type="button" class="adm-btn sm" data-custedit="${c.id}">Editar</button>
         <button type="button" class="adm-btn sm" data-resetlink="${c.id}" title="Para quem esqueceu a senha: o link vai pelo seu WhatsApp">Link de nova senha</button>
         <button type="button" class="adm-btn sm danger" data-custdel="${c.id}">Excluir</button></td></tr>`}).join('')}</tbody></table>`
     :`<p class="adm-empty">${ADM.customers.length?'Nenhum cliente encontrado.':'Nenhuma conta criada ainda.'}</p>`;
+  $$('#customersTable [data-custreport]').forEach(b=>b.onclick=()=>openCustomerReport(b.dataset.custreport));
   $$('#customersTable [data-custedit]').forEach(b=>b.onclick=()=>openCustomerEdit(ADM.customers.find(x=>x.id===b.dataset.custedit)));
   $$('#customersTable [data-custdel]').forEach(b=>b.onclick=()=>deleteCustomer(ADM.customers.find(x=>x.id===b.dataset.custdel)));
   $$('#customersTable [data-resetlink]').forEach(b=>b.onclick=()=>{
     const c=ADM.customers.find(x=>x.id===b.dataset.resetlink);
     showResetLink(`/api/admin/customers/${encodeURIComponent(b.dataset.resetlink)}/reset-link`,c?c.full_name:'o cliente');
   });
+}
+
+/* ---------- Painel de um cliente ---------- */
+// Pedidos, valor pago, metros de DTF, camisas por modelo/tamanho e artes usadas,
+// no período escolhido. Só pedidos pagos (sem teste) contam como comprados.
+const CR={data:null,days:0,group:'month'};
+function closeCustomerReport(){ $('#custReport').hidden=true; $('#customersList').hidden=false; }
+async function openCustomerReport(id){
+  $('#customersList').hidden=true; $('#custReport').hidden=false;
+  $('#custReportHead').innerHTML='<p class="adm-note">Carregando...</p>';
+  ['#custReportCards','#custReportShirts','#custReportArts','#custReportChart','#custReportPeriods','#custReportOrders'].forEach(s=>$(s).innerHTML='');
+  $('#custReportBack').onclick=closeCustomerReport;
+  $$('#custReport [data-cdays]').forEach(b=>b.onclick=()=>{CR.days=Number(b.dataset.cdays);$$('#custReport [data-cdays]').forEach(x=>x.classList.toggle('on',x===b));renderCustomerReport()});
+  $$('#custReport [data-cgroup]').forEach(b=>b.onclick=()=>{CR.group=b.dataset.cgroup;$$('#custReport [data-cgroup]').forEach(x=>x.classList.toggle('on',x===b));renderCustomerReport()});
+  window.scrollTo({top:$('#admin').offsetTop,behavior:'smooth'});
+  try{ CR.data=await admFetch(`/api/admin/customers/${encodeURIComponent(id)}/report`); }
+  catch(e){ $('#custReportHead').innerHTML=`<p class="error">${esc(e.message)}</p>`; return; }
+  renderCustomerReport();
+}
+function renderCustomerReport(){
+  const D=CR.data; if(!D) return;
+  const c=D.customer, now=Date.now()/1000, g=CR.group;
+  const wa=waLink(c.phone);
+  $('#custReportHead').innerHTML=`<h3>${esc(c.full_name)}</h3><p>${esc(c.email)}${c.phone?` · ${esc(formatPhoneBR(c.phone))}`:''}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
+    · cliente desde ${fmtDate(c.created_at)}${c.premium_until>now?` · <span class="adm-pill st-PREMIUM">Premium até ${fmtDate(c.premium_until)}</span>`:''}</p>`;
+  const since=CR.days?now-CR.days*86400:0;
+  const list=D.orders.filter(o=>o.created_at>=since);
+  const bought=list.filter(o=>o.payment_status==='PAID'&&!o.test&&o.status!=='CANCELADO');
+  const goods=bought.filter(o=>o.sale_type!=='PREMIUM_SUB');
+  const paidTotal=bought.reduce((a,o)=>a+o.total,0);
+  const meters=goods.reduce((a,o)=>a+o.meters,0), sheets=goods.filter(o=>o.meters>0).length;
+  const shirtsN=goods.reduce((a,o)=>a+o.shirts.reduce((s,x)=>s+x.qty,0),0), shirtOrders=goods.filter(o=>o.shirts.length).length;
+  const waiting=list.filter(o=>o.payment_status!=='PAID'&&o.status!=='CANCELADO').length;
+  const fmtM=v=>`${v.toLocaleString('pt-BR',{maximumFractionDigits:2})} m`;
+  const card=(label,value,sub='',cls='')=>`<div class="adm-kpi ${cls}"><span>${label}</span><b>${value}</b>${sub?`<small>${sub}</small>`:''}</div>`;
+  $('#custReportCards').innerHTML=[
+    card('Pedidos feitos',list.filter(o=>o.sale_type!=='PREMIUM_SUB').length,`${goods.length} pagos · ${waiting} aguardando${D.cart.items?` · ${D.cart.items} no carrinho agora`:''}`),
+    card('Total pago',money(paidTotal),`ticket médio ${bought.length?money(paidTotal/bought.length):'–'}`,'money'),
+    card('Metros de DTF',fmtM(meters),sheets?`em ${plural(sheets,'chapa','chapas')}`:'nenhuma chapa no período'),
+    card('Camisas compradas',shirtsN,shirtOrders?`em ${plural(shirtOrders,'pedido','pedidos')}`:'nenhuma no período'),
+  ].join('');
+  // Camisas por modelo e tamanho (na ordem dos tamanhos da loja)
+  const sizeOrder=[...(CONFIG.sizes||[]),...((CONFIG.shirt_models||[]).flatMap(m=>m.sizes||[]))];
+  const sh={}; goods.forEach(o=>o.shirts.forEach(s=>{const k=`${s.model}|${s.size}`;(sh[k]=sh[k]||{model:s.model,size:s.size,qty:0,colors:{}}).qty+=s.qty;sh[k].colors[s.color]=(sh[k].colors[s.color]||0)+s.qty;}));
+  const shRows=Object.values(sh).sort((a,b)=>a.model.localeCompare(b.model)||sizeOrder.indexOf(a.size)-sizeOrder.indexOf(b.size));
+  $('#custReportShirts').innerHTML=shRows.length?`<table class="adm-table"><thead><tr><th>Modelo</th><th>Tamanho</th><th>Unidades</th><th>Cores</th></tr></thead><tbody>
+    ${shRows.map(r=>`<tr><td><b>${esc(r.model)}</b></td><td>${esc(r.size)}</td><td>${r.qty}</td><td><small>${Object.entries(r.colors).map(([c,q])=>`${esc(c)} ×${q}`).join(', ')}</small></td></tr>`).join('')}
+    </tbody></table>`:'<p class="adm-empty">Nenhuma camisa comprada no período.</p>';
+  const arts={}; goods.forEach(o=>o.arts.forEach(a=>arts[a]=(arts[a]||0)+1));
+  const artRows=Object.entries(arts).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+  $('#custReportArts').innerHTML=artRows.length?`<table class="adm-table"><thead><tr><th>Arte</th><th>Vezes</th></tr></thead><tbody>
+    ${artRows.map(([a,n])=>`<tr><td>${esc(a)}</td><td>${n}</td></tr>`).join('')}</tbody></table>`:'<p class="adm-empty">Nenhuma arte em pedidos pagos no período.</p>';
+  // Por período
+  const rows={}, R=k=>rows[k]||(rows[k]={orders:0,paid:0,value:0,meters:0,shirts:0});
+  if(CR.days) for(let t=Date.now()-(CR.days-1)*864e5;t<=Date.now()+1;t+=864e5) R(periodKey(localDay(t),g));
+  list.filter(o=>o.sale_type!=='PREMIUM_SUB').forEach(o=>R(periodKey(localDay(o.created_at*1000),g)).orders++);
+  bought.forEach(o=>{const x=R(periodKey(localDay(o.created_at*1000),g)); if(o.sale_type!=='PREMIUM_SUB') x.paid++;
+    x.value+=o.total; x.meters+=o.meters; x.shirts+=o.shirts.reduce((s,y)=>s+y.qty,0);});
+  const keys=Object.keys(rows).sort();
+  if(keys.length) barChart($('#custReportChart'),keys.map(k=>periodLabel(k,g)),[{name:'Valor pago',color:'#9b59b6',values:keys.map(k=>rows[k].value)}],v=>money(v));
+  else $('#custReportChart').innerHTML='';
+  const pl=[...keys].reverse().filter(k=>Object.values(rows[k]).some(Boolean));
+  $('#custReportPeriods').innerHTML=pl.length?`<table class="adm-table"><thead><tr><th>${{day:'Dia',week:'Semana',month:'Mês'}[g]}</th><th>Pedidos</th><th>Pagos</th><th>Valor pago</th><th>Metros DTF</th><th>Camisas</th></tr></thead><tbody>
+    ${pl.map(k=>{const x=rows[k];return `<tr><td><b>${periodLabel(k,g)}</b></td><td>${x.orders}</td><td>${x.paid}</td><td>${money(x.value)}</td><td>${x.meters?fmtM(x.meters):'–'}</td><td>${x.shirts||'–'}</td></tr>`}).join('')}
+    </tbody></table>`:'<p class="adm-empty">Sem pedidos no período.</p>';
+  // Pedidos
+  $('#custReportOrders').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>Pedido</th><th>Produto</th><th>Artes</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
+    ${list.map(o=>{const k=orderStageKey(o);
+      const det=o.meters?`chapa ${fmtM(o.meters)}`:o.shirts.length?o.shirts.map(s=>`${esc(s.model)} ${esc(s.color)} ${esc(s.size)} ×${s.qty}`).join(', '):'';
+      return `<tr><td><b>${esc(o.order_number)}</b><small>${fmtDate(o.created_at)}</small></td>
+        <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}${det?`<small>${det}</small>`:''}</td>
+        <td><small>${o.arts.length?o.arts.map(esc).join('<br>'):'–'}</small></td>
+        <td><b>${money(o.total)}</b></td>
+        <td><span class="adm-pill st-${k}">${FILTER_LABEL[k]||k}</span>${o.test?'<span class="adm-pill st-TESTE">TESTE</span>':''}</td></tr>`}).join('')}
+    </tbody></table>`:'<p class="adm-empty">Nenhum pedido no período.</p>';
 }
 
 // Editar e excluir conta de cliente (Admin).
