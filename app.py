@@ -1419,6 +1419,7 @@ def cancel_stale_orders():
 # Pagamentos que não são venda: teste do Admin e pedidos da conta interna.
 # Ficam fora da receita do Painel e não mandam evento de compra pro GA/Meta.
 NO_SALE_REFS = ("TESTE", "INTERNO")
+INTERNAL_PREMIUM_UNTIL = 4102444800.0  # 01/01/2100: o Premium "sem prazo" da conta interna
 
 
 def mark_order_paid(order_id: str, payment_ref: str | None = None, method: str = "") -> str | None:
@@ -4141,6 +4142,13 @@ def admin_update_customer(customer_id: str, payload: AdminCustomerUpdate) -> dic
              profile["document"], customer_id))
         if payload.internal is not None:
             con.execute("UPDATE customers SET internal=? WHERE id=?", (1 if payload.internal else 0, customer_id))
+            # Conta interna tem Premium sem prazo; desmarcou, esse Premium sai.
+            if payload.internal:
+                con.execute("UPDATE customers SET premium_until=? WHERE id=? AND premium_until < ?",
+                            (INTERNAL_PREMIUM_UNTIL, customer_id, INTERNAL_PREMIUM_UNTIL))
+            else:
+                con.execute("UPDATE customers SET premium_until=0 WHERE id=? AND premium_until >= ?",
+                            (customer_id, INTERNAL_PREMIUM_UNTIL))
     return {"ok": True}
 
 
@@ -4188,7 +4196,7 @@ def admin_dashboard(days: int = 30) -> dict[str, Any]:
                AND COALESCE(payment_ref,'') NOT IN ('TESTE','INTERNO')""", (month_start,)).fetchone()["v"]
         totals = con.execute(
             """SELECT (SELECT COUNT(*) FROM customers) AS customers,
-                      (SELECT COUNT(*) FROM customers WHERE premium_until > ?) AS premium_active,
+                      (SELECT COUNT(*) FROM customers WHERE premium_until > ? AND COALESCE(internal,0)=0) AS premium_active,
                       (SELECT COUNT(*) FROM orders WHERE payment_status='PAID' AND sale_type!='PREMIUM_SUB'
                          AND COALESCE(stage,'') NOT IN ('FINALIZADO','ENVIADO')) AS in_production""",
             (time.time(),)

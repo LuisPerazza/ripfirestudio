@@ -514,8 +514,9 @@ function bind(){
     const kind=gangFileKind(f);
     if(!kind) return alert('Use PNG, JPG, WEBP, PDF ou TIFF.');
     try{
-      const url=kind==='png'?URL.createObjectURL(f):(kind==='pdf'?await pdfPreview(f):await tiffPreview(f)).url;
-      await addImage(url,'UPLOAD');
+      if(kind==='png'){ await addImage(URL.createObjectURL(f),'UPLOAD',null,{dpi:await artDpi(f)}); return; }
+      const p=kind==='pdf'?await pdfPreview(f):await tiffPreview(f);
+      await addImage(p.url,'UPLOAD',null,p.widthCm?{widthCm:p.widthCm}:{dpi:Number(CONFIG.dpi)||300});
     }catch(err){ console.error(err); alert(err.message||'Não foi possível abrir esse arquivo.'); }
   };
   $('#uploadArt').onchange=e=>{addShirtFile(e.target.files[0]);e.target.value=''};
@@ -1075,13 +1076,39 @@ function renderCatalogs(){
   $$('#gangCatalogMini [data-use]').forEach(b=>b.onclick=()=>useGangCatalog(b.dataset.use));}
 async function useCatalog(id){const a=artworks.find(x=>x.id===id);if(a)await addImage(a.preview_url,'CATALOGO',a.id)}
 // Põe uma imagem no lado ativo da camisa, centralizada e já selecionada.
-function addImage(url,origin,artworkId=null){
+// Resolução gravada no PNG (bloco pHYs, em pixels por metro). Sem ela, vale a
+// do site (300 dpi): é assim que a arte sai no tamanho original em cm.
+async function pngDpi(blob){
+  try{
+    const b=new Uint8Array(await blob.slice(0,65536).arrayBuffer());
+    if(b.length<33||[137,80,78,71,13,10,26,10].some((v,i)=>b[i]!==v)) return 0;
+    for(let p=8;p+12<=b.length;){
+      const len=((b[p]<<24)|(b[p+1]<<16)|(b[p+2]<<8)|b[p+3])>>>0, type=String.fromCharCode(...b.subarray(p+4,p+8));
+      if(type==='pHYs'&&p+17<=b.length){
+        const ppm=((b[p+8]<<24)|(b[p+9]<<16)|(b[p+10]<<8)|b[p+11])>>>0;
+        return b[p+16]===1&&ppm?Math.round(ppm*0.0254):0;
+      }
+      if(type==='IDAT') break;
+      p+=12+len;
+    }
+  }catch{}
+  return 0;
+}
+async function artDpi(blob){
+  const dpi=await pngDpi(blob);
+  return dpi>=72?dpi:(Number(CONFIG.dpi)||300);
+}
+// size: {widthCm} ou {dpi} do arquivo: a arte entra no tamanho original (se
+// couber na área); sem isso, começa pequena como antes.
+function addImage(url,origin,artworkId=null,size=null){
   return new Promise((res,rej)=>{
     const img=new Image();
     img.crossOrigin='anonymous';
     img.onload=()=>{
-      // Escala inicial: na manga a arte ocupa quase tudo; na frente/verso começa pequena.
-      const base=isSleeve(currentSide)?Math.min(300/img.width,340/img.height):Math.min(120/img.width,230/img.height,1);
+      const wcm=size?(size.widthCm||(size.dpi?img.width/size.dpi*2.54:0)):0;
+      // Escala inicial: tamanho real do arquivo; sem ele, na manga a arte ocupa quase tudo e na frente/verso começa pequena.
+      const base=wcm>0?(wcm/cmPerUnitX())/img.width
+        :isSleeve(currentSide)?Math.min(300/img.width,340/img.height):Math.min(120/img.width,230/img.height,1);
       const lr=limitRect();
       selected={id:crypto.randomUUID(),type:'image',img,url,origin,artworkId,
         x:lr.x+lr.w/2,y:lr.y+lr.h/2,scaleX:base,scaleY:base,rotation:0,w:img.width,h:img.height};
@@ -1781,12 +1808,13 @@ async function useLibraryArt(ref,btn){
   const [id,saleType]=ref.split(':'), info=libArtIndex[id]||{name:'Arte',access:'free'};
   btn.disabled=true;
   try{
-    const url=URL.createObjectURL(await fetchDigitalBlob(`/api/library/arts/${id}/file`));
+    const blob=await fetchDigitalBlob(`/api/library/arts/${id}/file`), dpi=await artDpi(blob);
+    const url=URL.createObjectURL(blob);
     const premiumId=info.access==='premium'?id:null;
     tab('editor');
     $('#saleType').value=saleType; toggleSale(); updatePrice();
-    if(saleType==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId);
-    else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA')).premiumId=premiumId;
+    if(saleType==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId,{dpi});
+    else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA',null,{dpi})).premiumId=premiumId;
   }catch(e){ alert(e.message); }
   finally{ btn.disabled=false; }
 }
@@ -1858,9 +1886,10 @@ async function pickArt(id,btn){
   $$('#apArts [data-ap-use]').forEach(b=>b.disabled=true);
   $('#apStatus').textContent=`Carregando "${info.name}"...`;
   try{
-    const url=URL.createObjectURL(await fetchDigitalBlob(`/api/library/arts/${id}/file`));
-    if($('#saleType').value==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId);
-    else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA')).premiumId=premiumId;
+    const blob=await fetchDigitalBlob(`/api/library/arts/${id}/file`), dpi=await artDpi(blob);
+    const url=URL.createObjectURL(blob);
+    if($('#saleType').value==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId,{dpi});
+    else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA',null,{dpi})).premiumId=premiumId;
     $('#artPickerModal').close();
   }catch(e){ $('#apStatus').textContent=e.message; }
   finally{ $$('#apArts [data-ap-use]').forEach(b=>b.disabled=false); }
@@ -2540,14 +2569,14 @@ async function loadCustomers(){
 function renderCustomers(){
   const q=normTxt($('#customersSearch').value.trim()), now=Date.now()/1000;
   const list=ADM.customers.filter(c=>!q||normTxt(`${c.full_name} ${c.email} ${c.phone}`).includes(q));
-  const prem=ADM.customers.filter(c=>c.premium_until>now).length;
+  const prem=ADM.customers.filter(c=>c.premium_until>now&&!c.internal).length;
   $('#customersCount').textContent=`${plural(ADM.customers.length,'conta','contas')} · ${prem} premium ativo${prem===1?'':'s'}`;
   $('#customersTable').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>Cliente</th><th>Telefone</th><th>Conta criada</th><th>Premium</th><th>Pedidos</th><th>Total pago</th><th></th></tr></thead><tbody>
     ${list.map(c=>{const wa=waLink(c.phone);return `<tr>
       <td><b>${esc(c.full_name)}</b>${c.internal?' <span class="adm-pill st-INTERNO">Interna</span>':''}<small>${esc(c.email)}${c.google?' · Google':''}</small></td>
       <td>${c.phone?`${esc(formatPhoneBR(c.phone))}${wa?`<small><a href="${wa}" target="_blank" rel="noopener">WhatsApp</a></small>`:''}`:'–'}</td>
       <td>${fmtDate(c.created_at)}</td>
-      <td>${c.premium_until>now?`<span class="adm-pill st-PREMIUM">até ${fmtDate(c.premium_until)}</span>`:c.premium_until?'<small>vencido</small>':'–'}</td>
+      <td>${c.internal&&c.premium_until>now?'<span class="adm-pill st-PREMIUM">conta interna</span>':c.premium_until>now?`<span class="adm-pill st-PREMIUM">até ${fmtDate(c.premium_until)}</span>`:c.premium_until?'<small>vencido</small>':'–'}</td>
       <td>${c.orders}</td><td>${money(c.spent)}</td>
       <td class="adm-actions"><button type="button" class="adm-btn sm" data-custreport="${c.id}">Ver painel</button>
         <button type="button" class="adm-btn sm" data-custedit="${c.id}">Editar</button>
@@ -2585,7 +2614,7 @@ function renderCustomerReport(){
   const c=D.customer, now=Date.now()/1000, g=CR.group;
   const wa=waLink(c.phone);
   $('#custReportHead').innerHTML=`<h3>${esc(c.full_name)}${c.internal?' <span class="adm-pill st-INTERNO">Conta interna</span>':''}</h3><p>${esc(c.email)}${c.phone?` · ${esc(formatPhoneBR(c.phone))}`:''}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
-    · cliente desde ${fmtDate(c.created_at)}${c.premium_until>now?` · <span class="adm-pill st-PREMIUM">Premium até ${fmtDate(c.premium_until)}</span>`:''}</p>`;
+    · cliente desde ${fmtDate(c.created_at)}${c.premium_until>now?` · <span class="adm-pill st-PREMIUM">${c.internal?'Premium sem prazo':`Premium até ${fmtDate(c.premium_until)}`}</span>`:''}</p>`;
   const since=CR.days?now-CR.days*86400:0;
   const list=D.orders.filter(o=>o.created_at>=since);
   // Conta interna: os pedidos contam (metros, camisas, artes), mas não são valor pago.
@@ -3060,7 +3089,7 @@ async function tiffPreview(f){
 async function handleGangFile(f){
   const kind=gangFileKind(f);
   if(!kind) return stat('#gangAddStatus','Use PNG, PDF, TIFF, JPG ou WEBP.',false);
-  if(kind==='png') return handleGangImageURL(URL.createObjectURL(f), f.name, null, {file:f,kind});
+  if(kind==='png') return handleGangImageURL(URL.createObjectURL(f), f.name, null, {file:f,kind,dpi:await artDpi(f)});
   stat('#gangAddStatus',`Abrindo o ${kind.toUpperCase()}...`,true);
   try{
     const p=kind==='pdf'?await pdfPreview(f):await tiffPreview(f);
@@ -3074,7 +3103,9 @@ function handleGangImageURL(url,name,premiumId=null,source=null){
   img.onload=()=>{
     gangPendingSource=source;
     $('#gangWidthCm').dataset.ratio=String(img.height/img.width);
-    const natural=source&&source.widthCm>=3?Math.min(Number(source.widthCm.toFixed(1)),sheetWidthCm()-1.2):0;
+    // Largura real do arquivo (cm gravado no PDF/TIFF ou pixels ÷ dpi), até a largura útil do rolo.
+    const wcm=source?(source.widthCm||(source.dpi?img.width/source.dpi*2.54:0)):0;
+    const natural=wcm>=1?Math.min(Number(wcm.toFixed(1)),sheetWidthCm()-1.2):0;
     if(natural) $('#gangWidthCm').value=natural;
     else if(!$('#gangWidthCm').value)$('#gangWidthCm').value=18;
     $('#gangWidthCm').dataset.pendingUrl=url;
