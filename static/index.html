@@ -6,8 +6,9 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=81">
+  <link rel="stylesheet" href="/static/styles.css?v=82">
   <link rel="stylesheet" href="/static/dark.css?v=24">
+  <link rel="stylesheet" href="/static/design.css?v=1">
   <script src="/static/theme.js?v=1"></script>
 </head>
 <body class="is-home">
@@ -125,7 +126,7 @@
           <div id="shirtDrop" class="gang-drop">
             <input id="uploadArt" type="file" accept="image/png,image/jpeg,image/webp,image/tiff,.tif,.tiff,application/pdf,.pdf">
             <div class="gang-drop-empty">
-              <span class="gang-drop-icon" aria-hidden="true">⬆</span>
+              <span class="gang-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5M4 20h16"/></svg></span>
               <span class="drop-text"><b>Clique ou arraste sua imagem</b><small>PNG, JPG, WEBP, PDF ou TIFF · vai direto pra camisa</small></span>
             </div>
           </div>
@@ -133,7 +134,7 @@
         <!-- Criar com IA desligado por enquanto (AI_UI_ENABLED no app.js). -->
         <div class="tool ai-tool" hidden><label for="aiPrompt">Criar com IA</label><textarea id="aiPrompt" rows="4" placeholder="Descreva a estampa"></textarea><button id="generateAI">Gerar com IA</button><small id="aiStatus" role="status" aria-live="polite"></small></div>
         <div class="tool rf-arts">
-          <div class="rf-arts-head"><span class="rf-arts-icon" aria-hidden="true">★</span><div><b id="catLabel">Artes Ripfire</b><small>Artes prontas, grátis e premium, pra usar na sua estampa.</small></div></div>
+          <div class="rf-arts-head"><div><b id="catLabel">Artes Ripfire</b><small>Artes prontas, grátis e premium, pra usar na sua estampa.</small></div></div>
           <div id="catalogMini" class="catalog-mini" role="group" aria-labelledby="catLabel"></div>
           <button type="button" class="rf-arts-btn" data-open-arts>Explorar artes</button>
         </div>
@@ -154,7 +155,7 @@
           <div id="gangDrop" class="gang-drop">
             <input id="gangUpload" type="file" accept="image/png,image/jpeg,image/webp,image/tiff,.tif,.tiff,application/pdf,.pdf">
             <div class="gang-drop-empty">
-              <span class="gang-drop-icon" aria-hidden="true">⬆</span>
+              <span class="gang-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5M4 20h16"/></svg></span>
               <span class="drop-text"><b>Clique ou arraste sua imagem</b><small>PNG, PDF, TIFF, JPG ou WEBP</small></span>
             </div>
             <div class="gang-drop-preview">
@@ -165,7 +166,7 @@
         </div>
         <div class="tool ai-tool" hidden><label for="gangAiPrompt">Criar com IA</label><textarea id="gangAiPrompt" rows="3" placeholder="Descreva a estampa"></textarea><button type="button" id="gangGenerateAI">Gerar com IA</button><small id="gangAiStatus" role="status" aria-live="polite"></small></div>
         <div class="tool rf-arts">
-          <div class="rf-arts-head"><span class="rf-arts-icon" aria-hidden="true">★</span><div><b id="gangCatLabel">Artes Ripfire</b><small>Artes prontas, grátis e premium, pra montar a sua chapa.</small></div></div>
+          <div class="rf-arts-head"><div><b id="gangCatLabel">Artes Ripfire</b><small>Artes prontas, grátis e premium, pra montar a sua chapa.</small></div></div>
           <div id="gangCatalogMini" class="catalog-mini" role="group" aria-labelledby="gangCatLabel"></div>
           <button type="button" class="rf-arts-btn" data-open-arts>Explorar artes</button>
         </div>
@@ -182,13 +183,13 @@
         <div class="toolbar gang-toolbar">
           <span id="gangAreaLabel">ÁREA DE IMPRESSÃO — 0CM × 0CM</span>
           <div class="gang-piece-actions">
-            <button id="gangRotatePiece" disabled>⟳ Girar peça</button>
-            <button id="gangFlipHBtn" disabled>⇋ Inverter horizontal</button>
-            <button id="gangFlipVBtn" disabled>⇅ Inverter vertical</button>
+            <button id="gangRotatePiece" disabled>Girar peça</button>
+            <button id="gangFlipHBtn" disabled>Inverter horizontal</button>
+            <button id="gangFlipVBtn" disabled>Inverter vertical</button>
           </div>
           <div class="gang-actions">
-            <button id="gangAuto">⇔ Automático</button>
-            <button id="gangReorganize">↻ Reorganizar</button>
+            <button id="gangAuto">Automático</button>
+            <button id="gangReorganize">Reorganizar</button>
           </div>
         </div>
         <!-- Instruções da chapa escondidas (o leitor de tela ainda lê a do teclado). -->
@@ -253,7 +254,7 @@
     <div class="profile-hero">
       <div id="profileAvatar" class="profile-avatar"></div>
       <div class="profile-who">
-        <span id="profilePremiumChip" class="pchip premium" hidden>★ PREMIUM</span>
+        <span id="profilePremiumChip" class="pchip premium" hidden>PREMIUM</span>
         <h1 id="profileName"></h1>
         <p id="profileEmail"></p>
       </div>
@@ -441,7 +442,7 @@
             <form id="libUploadForm" class="adm-drop">
               <input id="libFiles" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Escolher artes">
               <select id="libTarget" hidden aria-hidden="true"></select>
-              <div><span class="gang-drop-icon" aria-hidden="true">⬆</span><b>Clique ou arraste as artes aqui</b><small>PNG, JPG ou WEBP · pode mandar várias de uma vez · o nome do arquivo vira o nome da arte</small></div>
+              <div><span class="gang-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5M4 20h16"/></svg></span><b>Clique ou arraste as artes aqui</b><small>PNG, JPG ou WEBP · pode mandar várias de uma vez · o nome do arquivo vira o nome da arte</small></div>
               <button id="libUploadBtn" hidden>Enviar</button>
             </form><div id="libUploadStatus" role="status" aria-live="polite"></div>
             <div id="libAdminArts" class="adm-lib-arts"></div>
@@ -696,7 +697,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=88"></script>
+<script src="/static/app.js?v=89"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

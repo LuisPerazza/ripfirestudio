@@ -606,7 +606,7 @@ function shirtQty(){return $$('#sizeGrid input').reduce((a,i)=>a+sizeQty(i),0)}
 function updatePrice(){
   if(!CONFIG)return;
   const dtf=$('#saleType').value==='DTF_ONLY', off=dtf?premiumDtfOff():0;
-  $('#priceNote').hidden=!off; $('#priceNote').textContent=off?`★ Premium: ${off}% de desconto no metro`:'';
+  $('#priceNote').hidden=!off; $('#priceNote').textContent=off?`Premium: ${off}% de desconto no metro`:'';
   if(dtf){$('#priceTotal').textContent=money(calcGangTotal());return}
   $('#priceTotal').textContent=money(calcTotal());
 }
@@ -1708,10 +1708,10 @@ async function renderLibArts(cat){
 function renderLibraryPremium(){
   const box=$('#libraryPremium'), n=premiumNotice;
   box.innerHTML=!hasPremium()&&staffArts()
-    ? `<div><b>★ Acesso de Admin</b><br>Todas as artes liberadas para teste, sem precisar de conta de cliente.</div>`
+    ? `<div><b>Acesso de Admin</b><br>Todas as artes liberadas para teste, sem precisar de conta de cliente.</div>`
     : hasPremium()
-    ? `<div><b>★ Premium ativo até ${fmtDate(currentCustomer.premium_until)}</b><br>Baixe e use todas as artes premium e tenha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</div>`
-    : `<div><b>★ Premium</b> · Por <b>${money(CONFIG.premium_price)}</b> por mês você libera todas as artes premium e ganha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.
+    ? `<div><b>Premium ativo até ${fmtDate(currentCustomer.premium_until)}</b><br>Baixe e use todas as artes premium e tenha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</div>`
+    : `<div><b>Premium</b> · Por <b>${money(CONFIG.premium_price)}</b> por mês você libera todas as artes premium e ganha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.
         ${n?`<div class="${n.ok?'success':'error'}">${esc(n.msg)}</div>`:''}</div>
        <button type="button" class="btn-grad" id="subscribePremium">Assinar premium</button>`;
   const b=$('#subscribePremium'); if(b) b.onclick=subscribePremium;
@@ -1800,7 +1800,7 @@ function renderArtPicker(){
   const prem=$('#apPremium'), locked=apView.side==='premium'&&!artsUnlocked();
   prem.hidden=!locked;
   if(locked){
-    prem.innerHTML=`<span><b>★ Premium</b> · Por <b>${money(CONFIG.premium_price)}</b> por mês você libera todas as artes premium e ganha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</span>
+    prem.innerHTML=`<span><b>Premium</b> · Por <b>${money(CONFIG.premium_price)}</b> por mês você libera todas as artes premium e ganha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</span>
       <button type="button" class="btn-grad" data-ap-sub>Assinar</button>`;
     prem.querySelector('[data-ap-sub]').onclick=()=>{$('#artPickerModal').close();tab('digital');subscribePremium()};
   }
@@ -1947,7 +1947,7 @@ function renderProfileOrders(list){
     // Não pago em 24 h: o servidor cancela (Política de Reembolso) e o link de pagamento vence.
     const premium=o.sale_type==='PREMIUM_SUB', canceled=o.status==='CANCELADO', pending=o.payment_status!=='PAID'&&!canceled;
     const cancelTxt={cliente:'Cancelado por você',loja:'Cancelado pela loja',prazo:'Cancelado · não pago em 24 h'}[o.canceled_by]||'Cancelado';
-    const chip=canceled?`<span class="pchip wait">${cancelTxt}${o.refunded?' · valor devolvido':''}</span>`:pending?'<span class="pchip wait">Aguardando pagamento</span>':premium?'<span class="pchip ok">✓ Liberado</span>':'';
+    const chip=canceled?`<span class="pchip wait">${cancelTxt}${o.refunded?' · valor devolvido':''}</span>`:pending?'<span class="pchip wait">Aguardando pagamento</span>':premium?'<span class="pchip ok">Liberado</span>':'';
     return `<article class="p-order">
       <div class="o-thumb">${orderIcon(o)}</div>
       <div><div class="o-title">Pedido ${esc(o.order_number)} · ${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}</div><div class="o-meta">${esc(orderSummary(o))}${o.cart?` · item ${o.cart.item} de ${o.cart.of} da compra ${esc(o.cart.number)}`:''}</div></div>
@@ -2034,14 +2034,14 @@ function renderProfilePremium(){
   const n=profilePremiumNotice, notice=n?`<p class="${n.ok?'success':'error'}">${esc(n.msg)}</p>`:'';
   if(hasPremium()){
     const left=premiumDaysLeft(), total=Math.max(days,left);
-    box.innerHTML=`<span class="pchip premium">★ PREMIUM ATIVO</span>
+    box.innerHTML=`<span class="pchip premium">PREMIUM ATIVO</span>
       <h2>Até ${fmtDate(currentCustomer.premium_until)}</h2><p>Todas as artes premium liberadas e ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</p>
       <div class="p-meter"><span style="width:${Math.round(left/total*100)}%"></span></div>
       <div class="p-meter-legend"><span>${left} ${left===1?'dia restante':'dias restantes'}</span><span>de ${total}</span></div>
       <button type="button" id="profileRenew" class="btn-grad full">Renovar +${days} dias · ${price}</button>
       <p class="small">Renovando antes de vencer, os dias novos somam aos que faltam.</p>${notice}`;
   }else{
-    box.innerHTML=`<span class="pchip premium">★ PREMIUM</span>
+    box.innerHTML=`<span class="pchip premium">PREMIUM</span>
       <h2>Libere todas as artes</h2><p>Por ${price} por mês você libera todas as artes premium e ganha ${CONFIG.premium_dtf_discount||10}% de desconto no metro do DTF.</p>
       <button type="button" id="profileRenew" class="btn-grad full">Assinar premium · ${price}</button>
       <button type="button" class="btn-line full on-dark" data-go-digital>Ver artes premium</button>${notice}`;
@@ -2589,7 +2589,7 @@ async function saveCosts(ev){
 function renderLibraryAdmin(){
   const byName=list=>[...list].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
   if(!libCat(ADM.libSel)) ADM.libSel=(byName(libSubs('free'))[0]||byName(libSubs('premium'))[0]||{}).id||null;
-  $('#libTree').innerHTML=LIB_SIDES.filter(libCat).map(id=>`<div class="adm-lib-group"><div class="adm-lib-gtitle ${id}">${id==='premium'?'★':'↓'} ${esc(libCat(id).name)}
+  $('#libTree').innerHTML=LIB_SIDES.filter(libCat).map(id=>`<div class="adm-lib-group"><div class="adm-lib-gtitle ${id}">${esc(libCat(id).name)}
       <small>${plural(libTotal(id),'arte','artes')}</small></div>
       ${byName(libSubs(id)).map(c=>`<button type="button" class="adm-lib-folder${c.id===ADM.libSel?' on':''}" data-lib-sel="${c.id}">
         <span>${esc(c.name)}</span><small>${c.art_count||0}</small></button>`).join('')||'<p class="adm-note">Nenhuma pasta.</p>'}</div>`).join('');
