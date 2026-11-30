@@ -896,6 +896,7 @@ html[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}
 
 /* Chapa de DTF: aviso de resolução e aproveitamento */
 .gl-name small.gl-dpi{font-weight:700;white-space:normal}
+.gl-dpi.soft{color:#a68800}
 .gl-dpi.warn{color:#d35400}
 .gl-dpi.bad{color:#d63031}
 .gang-usage{display:inline-flex;align-items:center;padding:0 12px;border-radius:10px;font-size:13px;white-space:nowrap;border:1px solid rgba(0,0,0,.12)}

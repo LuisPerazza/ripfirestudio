@@ -3283,13 +3283,16 @@ function appendGangPieces(it){
 /* Resolução real da arte no tamanho escolhido: pixels do arquivo ÷ polegadas.
    Abaixo de 150 dpi a impressão pode sair pixelada; abaixo de 100, quase certo.
    PDF é vetor (não perde qualidade): não avisa. */
-const DPI_WARN=150, DPI_BAD=100;
+const DPI_WARN=150, DPI_LOW=120, DPI_BAD=100;
+// Três faixas, cada uma com a sua mensagem e cor.
+const DPI_MSG={soft:'pode perder detalhes finos',warn:'pode sair pixelada',bad:'vai sair pixelada'};
+const DPI_COLOR={soft:'#c9a400',warn:'#e67e22',bad:'#d63031'};
 function itemDpi(it){
   if(it.kind==='pdf') return null;
   const px=it.img&&(it.img.naturalWidth||it.img.width);
   return px&&it.wCm?Math.round(px/(it.wCm/2.54)):null;
 }
-function dpiLevel(it){const d=itemDpi(it);return d==null?'':d<DPI_BAD?'bad':d<DPI_WARN?'warn':''}
+function dpiLevel(it){const d=itemDpi(it);return d==null?'':d<DPI_BAD?'bad':d<DPI_LOW?'warn':d<DPI_WARN?'soft':''}
 // Aproveitamento: área coberta por arte ÷ área da chapa até a última peça.
 function updateGangUsage(){
   const el=$('#gangUsage'); if(!el) return;
@@ -3344,7 +3347,7 @@ function renderGangList(){
     <div class="gl-item" data-item="${it.id}">
       <div class="gl-top">
         <img src="${it.url}" alt="">
-        <div class="gl-name"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${fmtCm(it.wCm)} × ${fmtCm(it.hCm)} cm · ${it.qty} ${it.qty===1?'peça':'peças'}</small>${dpiLevel(it)?`<small class="gl-dpi ${dpiLevel(it)}" title="A arte tem poucos pixels para esse tamanho. Diminua a largura ou use um arquivo com mais resolução.">⚠ ${itemDpi(it)} dpi · ${dpiLevel(it)==='bad'?'vai sair pixelada':'pode sair pixelada'}</small>`:''}</div>
+        <div class="gl-name"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${fmtCm(it.wCm)} × ${fmtCm(it.hCm)} cm · ${it.qty} ${it.qty===1?'peça':'peças'}</small>${dpiLevel(it)?`<small class="gl-dpi ${dpiLevel(it)}" title="A arte tem poucos pixels para esse tamanho. Diminua a largura ou use um arquivo com mais resolução.">⚠ ${itemDpi(it)} dpi · ${DPI_MSG[dpiLevel(it)]}</small>`:''}</div>
         <button type="button" class="gl-del" data-del="${it.id}" title="Remover" aria-label="Remover ${esc(it.name)}">🗑</button>
       </div>
       <div class="gl-controls">
@@ -3528,7 +3531,7 @@ function renderGangCanvas(){
     if(lvl){ // aviso de baixa resolução no canto da peça
       gctx.save(); gctx.font='bold 10px Arial';
       const t=`⚠ ${itemDpi(it)} dpi`, tw=gctx.measureText(t).width+8;
-      gctx.fillStyle=lvl==='bad'?'#d63031':'#e67e22';
+      gctx.fillStyle=DPI_COLOR[lvl];
       gctx.fillRect(x+w-tw-3,y+h-17,tw,14);
       gctx.fillStyle='#fff'; gctx.textBaseline='middle'; gctx.fillText(t,x+w-tw+1,y+h-10);
       gctx.restore();
