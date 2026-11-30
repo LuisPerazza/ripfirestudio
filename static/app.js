@@ -1977,6 +1977,10 @@ const ORDER_TYPES={FINISHED_SHIRT:'Camisa pronta',DTF_PLUS_SHIRT:'DTF + camisa',
 const SIDE_NAMES={FRONT:'Frente',BACK:'Costas',SLEEVE_R:'Manga direita',SLEEVE_L:'Manga esquerda'};
 const MONTHS=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const fmtDate=ts=>new Date(ts*1000).toLocaleDateString('pt-BR');
+const fmtDateTime=ts=>new Date(ts*1000).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+// Feito e pago, com hora (pedido pago antes do registro da hora: só "pago").
+const orderWhen=o=>`<span class="o-when">Feito ${fmtDateTime(o.created_at)}</span>`+
+  (o.payment_status==='PAID'||o.payment_status==='REFUNDED'?`<span class="o-when paid">${o.paid_at?`Pago ${fmtDateTime(o.paid_at)}`:'Pago (sem hora registrada)'}</span>`:'');
 const formatCep=v=>{const d=String(v||'').replace(/\D/g,'').slice(0,8);return d.length>5?d.slice(0,5)+'-'+d.slice(5):d};
 const joinPt=list=>list.length>1?list.slice(0,-1).join(', ')+' e '+list[list.length-1]:(list[0]||'');
 const premiumDaysLeft=()=>hasPremium()?Math.ceil((currentCustomer.premium_until*1000-Date.now())/86400000):0;
@@ -2571,7 +2575,7 @@ function renderOrders(){
     ${list.map(o=>{const k=orderStageKey(o), prod=o.payment_status==='PAID'&&o.sale_type!=='PREMIUM_SUB', wa=waLink(o.customer_whatsapp);
       const profit=o.cost==null?null:Number(o.total)-Number(o.cost);
       return `<tr>
-        <td><b>${esc(o.order_number)}</b><small>${fmtDate(o.created_at)}${o.data?.cart?` · item ${o.data.cart.item} de ${o.data.cart.of} da compra ${esc(o.data.cart.number)}`:''}</small></td>
+        <td><b>${esc(o.order_number)}</b><small>${orderWhen(o)}${o.data?.cart?`<span class="o-when">item ${o.data.cart.item} de ${o.data.cart.of} da compra ${esc(o.data.cart.number)}</span>`:''}</small></td>
         <td>${esc(o.customer_name)}<small>${esc(o.customer_email||'')}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}</small></td>
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}<small>${esc(orderLine(o))}</small></td>
         ${ADM.money?`<td><b>${money(o.total)}</b>${profit==null?'':`<small>custo ${money(o.cost)} · <span class="${profit<0?'neg':'pos'}">lucro ${money(profit)}</span></small>`}</td>`:''}
@@ -2726,7 +2730,7 @@ function renderCustomerReport(){
   $('#custReportOrders').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>Pedido</th><th>Produto</th><th>Artes</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
     ${list.map(o=>{const k=orderStageKey(o);
       const det=o.meters?`chapa ${fmtM(o.meters)}`:o.shirts.length?o.shirts.map(s=>`${esc(s.model)} ${esc(s.color)} ${esc(s.size)} ×${s.qty}`).join(', '):'';
-      return `<tr><td><b>${esc(o.order_number)}</b><small>${fmtDate(o.created_at)}</small></td>
+      return `<tr><td><b>${esc(o.order_number)}</b><small>${orderWhen(o)}</small></td>
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}${det?`<small>${det}</small>`:''}</td>
         <td><small>${o.arts.length?o.arts.map(esc).join('<br>'):'–'}</small></td>
         <td><b>${money(o.total)}</b></td>
@@ -3762,31 +3766,6 @@ async function exportGangSheet(onProgress,pieces=gangPieces){
   }
   return {blob, widthCm:width, heightCm:Number(heightCm.toFixed(2)), widthPx:ow, heightPx:oh, dpi};
 }
-/* Cada arte da chapa vai também separada, no arquivo original (PNG, PDF,
-   TIFF...). Arte da biblioteca ou da IA não tem arquivo: vai a imagem em PNG. */
-async function gangOriginalFiles(items=gangItems){
-  const out=[];
-  for(const [i,it] of items.entries()){
-    let blob=it.file, name=it.file&&it.file.name;
-    // Arte da biblioteca: pega o arquivo que o navegador já baixou (sem refazer o PNG).
-    if(!blob&&it.img&&it.img.src&&!it.img.src.startsWith('data:')){
-      try{
-        const r=await fetch(it.img.src);
-        const b=r.ok?await r.blob():null, ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/tiff':'tiff'}[b&&b.type];
-        if(ext){ blob=b; name=(it.name||'arte').replace(/\.[a-z0-9]+$/i,'')+'.'+ext; it.kind=ext==='jpg'?'jpg':ext; }
-      }catch{}
-    }
-    if(!blob){
-      const c=document.createElement('canvas'); c.width=it.img.naturalWidth||it.img.width; c.height=it.img.naturalHeight||it.img.height;
-      c.getContext('2d').drawImage(it.img,0,0);
-      blob=await new Promise(r=>c.toBlob(r,'image/png'));
-      name=(it.name||'arte').replace(/\.[a-z0-9]+$/i,'')+'.png';
-      it.kind='png';
-    }
-    if(blob) out.push([`source_${i+1}`,blob,name]);
-  }
-  return out;
-}
 async function createGangOrder(){
   if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatusGang','Entre ou crie uma conta para adicionar ao carrinho.',false); }
   if(!gangItems.length||!gangPieces.length) return stat('#checkoutStatusGang','Adicione ao menos uma imagem.',false);
@@ -3810,13 +3789,10 @@ async function createGangOrder(){
     meta:`${fmtCm(dims.width)} × ${fmtCm(hCm)} cm · ${items.length} ${items.length===1?'imagem':'imagens'}`},
     async report=>{
       report('Gerando chapa...',0);
-      // Chapa e artes separadas ficam prontas ao mesmo tempo.
-      const [p,originals]=await Promise.all([
-        exportGangSheet(f=>report(`Gerando chapa... ${Math.round(f*100)}%`,f),pieces),
-        gangOriginalFiles(items)
-      ]);
-      data.sources=items.map(it=>({type:'image',origin:it.premiumId?'PREMIUM':'UPLOAD',premium_id:it.premiumId||null,name:it.name,width_cm:it.wCm,height_cm:it.hCm,qty:it.qty,format:it.kind||'png'}));
-      return sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],report);
+      // Vai só a chapa (as artes separadas não sobem mais: envio bem menor).
+      const p=await exportGangSheet(f=>report(`Gerando chapa... ${Math.round(f*100)}%`,f),pieces);
+      data.sources=items.map(it=>({type:'image',origin:it.premiumId?'PREMIUM':'UPLOAD',premium_id:it.premiumId||null,name:it.name,width_cm:it.wCm,height_cm:it.hCm,qty:it.qty,format:'png'}));
+      return sendOrder(data,[['design',p.blob,'chapa_producao.png']],report);
     });
 }
 

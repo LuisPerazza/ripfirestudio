@@ -486,6 +486,7 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) .gang-drop-clear:hover{background:#fbeceb;border-color:#b3261e}
 :where(html[data-theme="dark"])[data-theme="dark"] .gang-drop-clear{background:#232326;border-color:#3a3a40;color:#ff8a80}
 :where(html[data-theme="dark"])[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}
+:where(html[data-theme="dark"]) .o-when.paid{color:#27ae60}
 /* Ajustes à mão do tema escuro (o gerador cola isto no fim do dark.css). */
 /* Biblioteca: no escuro os botões de baixar/aplicar ficam brancos, como sempre foram. */
 html[data-theme="dark"] .lib-apply,html[data-theme="dark"] .lib-dl{background:#fff;color:#111}

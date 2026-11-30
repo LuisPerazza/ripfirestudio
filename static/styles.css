@@ -889,3 +889,7 @@ html[data-theme="dark"] .adm-pill.st-INTERNO{background:#12304d;color:#9ccbff}
 .gang-drop-clear:hover{background:#fbeceb;border-color:#b3261e}
 html[data-theme="dark"] .gang-drop-clear{background:#232326;border-color:#3a3a40;color:#ff8a80}
 html[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}
+
+/* Pedidos: "Feito ..." e "Pago ..." um embaixo do outro */
+.o-when{display:block;white-space:nowrap}
+.o-when.paid{color:#27ae60;font-weight:600}

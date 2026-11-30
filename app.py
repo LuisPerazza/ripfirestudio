@@ -343,6 +343,9 @@ def init_db():
             con.execute("ALTER TABLE orders ADD COLUMN cancel_by TEXT NOT NULL DEFAULT ''")
             con.execute("ALTER TABLE orders ADD COLUMN cancel_at REAL NOT NULL DEFAULT 0")
             con.execute("ALTER TABLE orders ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''")
+        if "paid_at" not in cols:
+            # Quando o pagamento foi aprovado (0 = pedido de antes desse registro ou não pago).
+            con.execute("ALTER TABLE orders ADD COLUMN paid_at REAL NOT NULL DEFAULT 0")
         if "customer_hidden" not in cols:
             # O cliente apagou do histórico dele um pedido cancelado que teve pagamento
             # (a loja continua vendo; o não pago some de vez).
@@ -1428,9 +1431,9 @@ def mark_order_paid(order_id: str, payment_ref: str | None = None, method: str =
     já pronto não pode voltar pra "pagamento aprovado"."""
     with db() as con:
         newly_paid = con.execute(
-            """UPDATE orders SET payment_status='PAID', status='PAGAMENTO_APROVADO',
+            """UPDATE orders SET payment_status='PAID', status='PAGAMENTO_APROVADO', paid_at=?,
                payment_ref=COALESCE(?, payment_ref), payment_method=? WHERE id=? AND payment_status!='PAID'""",
-            (payment_ref, method, order_id)
+            (time.time(), payment_ref, method, order_id)
         ).rowcount
     if newly_paid and payment_ref not in NO_SALE_REFS:
         # Em segundo plano: o webhook do Mercado Pago tem 22 s pra receber o 200.
@@ -3537,7 +3540,7 @@ def list_orders(staff: dict[str, Any] = Depends(require_staff)) -> list[dict[str
             """SELECT id,order_number,created_at,customer_name,customer_email,customer_whatsapp,
                       sale_type,status,payment_status,total,folder_path,production_drop_path,
                       data_json,stage,stage_at,stage_by,payment_ref,payment_method,wa_notified_at,wa_notified_by,
-                      cancel_by,cancel_at,cancel_reason,cart_id
+                      cancel_by,cancel_at,cancel_reason,cart_id,paid_at
                FROM orders ORDER BY created_at DESC, order_number"""
         ).fetchall()
 
@@ -4107,6 +4110,7 @@ def admin_customer_report(customer_id: str) -> dict[str, Any]:
                   for size, qty in (product.get("sizes") or {}).items() if str(qty).isdigit() and int(qty) > 0]
         orders.append({
             "id": r["id"], "order_number": r["order_number"], "created_at": r["created_at"],
+            "paid_at": float(r.get("paid_at") or 0),
             "sale_type": r["sale_type"], "status": r["status"], "payment_status": r["payment_status"],
             "test": r.get("payment_ref") == "TESTE", "internal": r.get("payment_ref") == "INTERNO", "stage": r.get("stage") or "", "total": float(r["total"] or 0),
             "meters": round(float(design.get("height_cm") or 0) / 100, 2) if r["sale_type"] == "DTF_ONLY" else 0,
