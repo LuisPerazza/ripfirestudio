@@ -3285,7 +3285,7 @@ function appendGangPieces(it){
    PDF é vetor (não perde qualidade): não avisa. */
 const DPI_WARN=150, DPI_LOW=120, DPI_BAD=100;
 // Três faixas, cada uma com a sua mensagem e cor.
-const DPI_MSG={soft:'pode perder detalhes finos',warn:'pode sair pixelada',bad:'vai sair pixelada'};
+const DPI_MSG={soft:'Pode perder detalhes finos',warn:'Pode sair pixelada',bad:'Pode sair pixelada'};
 const DPI_COLOR={soft:'#c9a400',warn:'#e67e22',bad:'#d63031'};
 function itemDpi(it){
   if(it.kind==='pdf') return null;
