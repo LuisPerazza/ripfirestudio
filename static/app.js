@@ -3674,8 +3674,8 @@ $('#gangHandleResize').onpointerdown=ev=>{
 };
 
 // Desenha as peças da chapa num contexto: sx/sy = px por cm, top = cm do topo do contexto.
-function drawGangPieces(ctx,sx,sy,top){
-  gangPieces.forEach(p=>{
+function drawGangPieces(ctx,sx,sy,top,pieces=gangPieces){
+  pieces.forEach(p=>{
     const x=p.xCm*sx, y=(p.yCm-top)*sy, w=p.wCm*sx, h=p.hCm*sy;
     const angle=p.angle||0, odd=angle%180===90;
     const dw=odd?h:w, dh=odd?w:h;
@@ -3736,36 +3736,46 @@ async function encodePngInStrips(ow,oh,dpi,drawStrip,onProgress){
   parts.push(...pngChunk('IEND',new Uint8Array(0)));
   return new Blob(parts,{type:'image/png'});
 }
-async function exportGangSheet(onProgress){
-  if(!gangPieces.length) throw new Error('Adicione ao menos uma imagem à chapa.');
+// Medidas do arquivo da chapa: vai só de onde começa a arte até onde ela termina
+// (com a mesma folga de 0,6 cm das peças); a chapa da tela tem no mínimo 2 m.
+function gangSheetDims(pieces){
   const width=sheetWidthCm(), dpi=CONFIG.dpi, gap=0.6;
-  // O arquivo vai só de onde começa a arte até onde ela termina (com a mesma
-  // folga de 0,6 cm das peças). A chapa da tela tem no mínimo 2 m, e antes o
-  // arquivo saía com essa altura toda mesmo com 50 cm de arte.
-  const top=Math.max(0,Math.min(...gangPieces.map(p=>p.yCm))-gap);
-  const heightCm=Math.max(...gangPieces.map(p=>p.yCm+p.hCm))+gap-top;
-  const ow=Math.round(width/2.54*dpi), oh=Math.round(heightCm/2.54*dpi);
+  const top=Math.max(0,Math.min(...pieces.map(p=>p.yCm))-gap);
+  const heightCm=Math.max(...pieces.map(p=>p.yCm+p.hCm))+gap-top;
+  return {width,dpi,top,heightCm,ow:Math.round(width/2.54*dpi),oh:Math.round(heightCm/2.54*dpi)};
+}
+async function exportGangSheet(onProgress,pieces=gangPieces){
+  if(!pieces.length) throw new Error('Adicione ao menos uma imagem à chapa.');
+  const {width,dpi,top,heightCm,ow,oh}=gangSheetDims(pieces);
   const sx=ow/width, sy=oh/heightCm;
   let blob=null;
   // Chapa curta: um canvas só (o PNG do navegador comprime um pouco melhor).
   if(oh<=16000&&ow*oh<=100e6){
     const out=document.createElement('canvas'); out.width=ow; out.height=oh;
-    drawGangPieces(out.getContext('2d'),sx,sy,top);
+    drawGangPieces(out.getContext('2d'),sx,sy,top,pieces);
     blob=await new Promise(r=>out.toBlob(r,'image/png'));
     out.width=out.height=0; // libera a memória
   }
   if(!blob){
     if(typeof CompressionStream==='undefined') throw new Error('A chapa ficou comprida demais para este navegador. Atualize o navegador ou use o Chrome.');
-    blob=await encodePngInStrips(ow,oh,dpi,(ctx,y0)=>drawGangPieces(ctx,sx,sy,top+y0/sy),onProgress);
+    blob=await encodePngInStrips(ow,oh,dpi,(ctx,y0)=>drawGangPieces(ctx,sx,sy,top+y0/sy,pieces),onProgress);
   }
   return {blob, widthCm:width, heightCm:Number(heightCm.toFixed(2)), widthPx:ow, heightPx:oh, dpi};
 }
 /* Cada arte da chapa vai também separada, no arquivo original (PNG, PDF,
    TIFF...). Arte da biblioteca ou da IA não tem arquivo: vai a imagem em PNG. */
-async function gangOriginalFiles(){
+async function gangOriginalFiles(items=gangItems){
   const out=[];
-  for(const [i,it] of gangItems.entries()){
+  for(const [i,it] of items.entries()){
     let blob=it.file, name=it.file&&it.file.name;
+    // Arte da biblioteca: pega o arquivo que o navegador já baixou (sem refazer o PNG).
+    if(!blob&&it.img&&it.img.src&&!it.img.src.startsWith('data:')){
+      try{
+        const r=await fetch(it.img.src);
+        const b=r.ok?await r.blob():null, ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/tiff':'tiff'}[b&&b.type];
+        if(ext){ blob=b; name=(it.name||'arte').replace(/\.[a-z0-9]+$/i,'')+'.'+ext; it.kind=ext==='jpg'?'jpg':ext; }
+      }catch{}
+    }
     if(!blob){
       const c=document.createElement('canvas'); c.width=it.img.naturalWidth||it.img.width; c.height=it.img.naturalHeight||it.img.height;
       c.getContext('2d').drawImage(it.img,0,0);
@@ -3779,30 +3789,35 @@ async function gangOriginalFiles(){
 }
 async function createGangOrder(){
   if(!currentCustomer&&!adminBuyer()){ openAuthModal(); return stat('#checkoutStatusGang','Entre ou crie uma conta para adicionar ao carrinho.',false); }
-  if(!gangItems.length) return stat('#checkoutStatusGang','Adicione ao menos uma imagem.',false);
-  const btn=$('#checkoutBtnGang');btn.disabled=true; // evita pedido duplicado no clique duplo
-  try{
-    stat('#checkoutStatusGang','Gerando chapa...',true);
-    const p=await exportGangSheet(f=>stat('#checkoutStatusGang',`Gerando chapa... ${Math.round(f*100)}%`,true));
-    const totalQty=gangItems.reduce((a,it)=>a+it.qty,0);
-    const data={
-      sale_type:'DTF_ONLY',
-      customer:customerPayload(),
-      product:null,
-      dtf_quantity:totalQty,
-      design:{width_cm:p.widthCm,height_cm:p.heightCm,dpi:p.dpi,width_px:p.widthPx,height_px:p.heightPx},
-      sources:gangItems.map(it=>({type:'image',origin:it.premiumId?'PREMIUM':'UPLOAD',premium_id:it.premiumId||null,name:it.name,width_cm:it.wCm,height_cm:it.hCm,qty:it.qty,format:it.kind||'png'})),
-      total:Math.round(calcGangTotal()*100)/100,
-      tracking:trackingContext()
-    };
-    stat('#checkoutStatusGang','Separando as artes...',true);
-    const originals=await gangOriginalFiles();
-    stat('#checkoutStatusGang','',true);
-    startCartUpload({label:'Chapa de DTF',type:'DTF_ONLY',total:data.total,thumb:gangItems[0]?.img?.src||'',
-      meta:`${fmtCm(p.widthCm)} × ${fmtCm(p.heightCm)} cm · ${gangItems.length} ${gangItems.length===1?'imagem':'imagens'}`},
-      report=>sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],report));
-  }catch(e){ stat('#checkoutStatusGang',e.message,false); }
-  finally{ btn.disabled=false; }
+  if(!gangItems.length||!gangPieces.length) return stat('#checkoutStatusGang','Adicione ao menos uma imagem.',false);
+  // Fotografa a chapa como está agora: o carrinho abre na hora e a chapa é
+  // gerada lá, enquanto o cliente pode continuar mexendo no editor.
+  const pieces=gangPieces.map(p=>({...p})), items=gangItems.map(it=>({...it}));
+  const dims=gangSheetDims(pieces), hCm=Number(dims.heightCm.toFixed(2));
+  const totalQty=items.reduce((a,it)=>a+it.qty,0);
+  const data={
+    sale_type:'DTF_ONLY',
+    customer:customerPayload(),
+    product:null,
+    dtf_quantity:totalQty,
+    design:{width_cm:dims.width,height_cm:hCm,dpi:dims.dpi,width_px:dims.ow,height_px:dims.oh},
+    sources:null,
+    total:Math.round(calcGangTotal()*100)/100,
+    tracking:trackingContext()
+  };
+  stat('#checkoutStatusGang','',true);
+  startCartUpload({label:'Chapa de DTF',type:'DTF_ONLY',total:data.total,thumb:items[0]?.img?.src||'',
+    meta:`${fmtCm(dims.width)} × ${fmtCm(hCm)} cm · ${items.length} ${items.length===1?'imagem':'imagens'}`},
+    async report=>{
+      report('Gerando chapa...',0);
+      // Chapa e artes separadas ficam prontas ao mesmo tempo.
+      const [p,originals]=await Promise.all([
+        exportGangSheet(f=>report(`Gerando chapa... ${Math.round(f*100)}%`,f),pieces),
+        gangOriginalFiles(items)
+      ]);
+      data.sources=items.map(it=>({type:'image',origin:it.premiumId?'PREMIUM':'UPLOAD',premium_id:it.premiumId||null,name:it.name,width_cm:it.wCm,height_cm:it.hCm,qty:it.qty,format:it.kind||'png'}));
+      return sendOrder(data,[['design',p.blob,'chapa_producao.png'],...originals],report);
+    });
 }
 
 /* ---------- Estados para o leitor de tela ---------- */
