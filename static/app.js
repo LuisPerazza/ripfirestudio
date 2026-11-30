@@ -3673,7 +3673,70 @@ $('#gangHandleResize').onpointerdown=ev=>{
   gangCanvas.setPointerCapture(ev.pointerId);
 };
 
-async function exportGangSheet(){
+// Desenha as peças da chapa num contexto: sx/sy = px por cm, top = cm do topo do contexto.
+function drawGangPieces(ctx,sx,sy,top){
+  gangPieces.forEach(p=>{
+    const x=p.xCm*sx, y=(p.yCm-top)*sy, w=p.wCm*sx, h=p.hCm*sy;
+    const angle=p.angle||0, odd=angle%180===90;
+    const dw=odd?h:w, dh=odd?w:h;
+    ctx.save(); ctx.translate(x+w/2,y+h/2);
+    if(angle) ctx.rotate(angle*Math.PI/180);
+    if(p.flipX) ctx.scale(-1,1);
+    if(p.flipY) ctx.scale(1,-1);
+    ctx.drawImage(p.img,-dw/2,-dh/2,dw,dh);
+    ctx.restore();
+  });
+}
+/* PNG em faixas: o navegador não cria canvas com mais de ~32 mil px de altura
+   (≈ 2,7 m a 300 dpi). Aqui a chapa é desenhada em faixas de ~2 mil px e cada
+   faixa entra direto no PNG, comprimida pelo próprio navegador
+   (CompressionStream). Assim não há limite de comprimento. */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crcBytes(c,b){for(let i=0,n=b.length;i<n;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return c}
+function pngChunk(type,data){
+  const head=new Uint8Array(8), dv=new DataView(head.buffer), t=new TextEncoder().encode(type);
+  dv.setUint32(0,data.length); head.set(t,4);
+  const crc=new Uint8Array(4); new DataView(crc.buffer).setUint32(0,(crcBytes(crcBytes(0xFFFFFFFF,t),data)^0xFFFFFFFF)>>>0);
+  return [head,data,crc];
+}
+async function encodePngInStrips(ow,oh,dpi,drawStrip,onProgress){
+  const parts=[new Uint8Array([137,80,78,71,13,10,26,10])];
+  const ihdr=new Uint8Array(13), hv=new DataView(ihdr.buffer);
+  hv.setUint32(0,ow); hv.setUint32(4,oh); ihdr.set([8,6,0,0,0],8); // 8 bits, RGBA
+  parts.push(...pngChunk('IHDR',ihdr));
+  const phys=new Uint8Array(9), pv=new DataView(phys.buffer), ppm=Math.round(dpi/0.0254);
+  pv.setUint32(0,ppm); pv.setUint32(4,ppm); phys[8]=1;
+  parts.push(...pngChunk('pHYs',phys));
+  const cs=new CompressionStream('deflate'), writer=cs.writable.getWriter(), reader=cs.readable.getReader();
+  // Junta a saída comprimida em blocos IDAT de até 4 MB.
+  const reading=(async()=>{
+    let buf=[], size=0;
+    const flush=()=>{ if(!size) return; const d=new Uint8Array(size); let o=0; for(const b of buf){d.set(b,o);o+=b.length} parts.push(...pngChunk('IDAT',d)); buf=[]; size=0; };
+    for(;;){ const {value,done}=await reader.read(); if(done) break; buf.push(value); size+=value.length; if(size>=4<<20) flush(); }
+    flush();
+  })();
+  const stripH=Math.max(64,Math.min(oh,Math.floor(16e6/ow)));
+  const c=document.createElement('canvas'); c.width=ow; c.height=stripH;
+  const ctx=c.getContext('2d',{willReadFrequently:true}), row=ow*4;
+  for(let y0=0;y0<oh;y0+=stripH){
+    const h=Math.min(stripH,oh-y0);
+    ctx.clearRect(0,0,ow,stripH);
+    drawStrip(ctx,y0);
+    const px=ctx.getImageData(0,0,ow,h).data, out=new Uint8Array(h*(row+1));
+    for(let y=0;y<h;y++){ // filtro "Sub": cada byte menos o do pixel à esquerda (comprime bem)
+      const o=y*(row+1), r=y*row; out[o]=1;
+      for(let i=0;i<4&&i<row;i++) out[o+1+i]=px[r+i];
+      for(let i=4;i<row;i++) out[o+1+i]=(px[r+i]-px[r+i-4])&255;
+    }
+    await writer.ready; await writer.write(out);
+    if(onProgress) onProgress(Math.min(1,(y0+h)/oh));
+    await new Promise(r=>setTimeout(r,0)); // deixa a tela respirar
+  }
+  await writer.close(); await reading;
+  parts.push(...pngChunk('IEND',new Uint8Array(0)));
+  return new Blob(parts,{type:'image/png'});
+}
+async function exportGangSheet(onProgress){
   if(!gangPieces.length) throw new Error('Adicione ao menos uma imagem à chapa.');
   const width=sheetWidthCm(), dpi=CONFIG.dpi, gap=0.6;
   // O arquivo vai só de onde começa a arte até onde ela termina (com a mesma
@@ -3682,22 +3745,19 @@ async function exportGangSheet(){
   const top=Math.max(0,Math.min(...gangPieces.map(p=>p.yCm))-gap);
   const heightCm=Math.max(...gangPieces.map(p=>p.yCm+p.hCm))+gap-top;
   const ow=Math.round(width/2.54*dpi), oh=Math.round(heightCm/2.54*dpi);
-  const out=document.createElement('canvas'); out.width=ow; out.height=oh;
-  const ox=out.getContext('2d'), sx=ow/width, sy=oh/heightCm;
-  gangPieces.forEach(p=>{
-    const x=p.xCm*sx, y=(p.yCm-top)*sy, w=p.wCm*sx, h=p.hCm*sy;
-    const angle=p.angle||0, odd=angle%180===90;
-    const dw=odd?h:w, dh=odd?w:h;
-    ox.save(); ox.translate(x+w/2,y+h/2);
-    if(angle) ox.rotate(angle*Math.PI/180);
-    if(p.flipX) ox.scale(-1,1);
-    if(p.flipY) ox.scale(1,-1);
-    ox.drawImage(p.img,-dw/2,-dh/2,dw,dh);
-    ox.restore();
-  });
-  const blob=await new Promise(r=>out.toBlob(r,'image/png'));
-  // O navegador não gera canvas com mais de ~32 mil px de lado (≈ 2,7 m a 300 dpi).
-  if(!blob) throw new Error('A chapa ficou comprida demais pra gerar no navegador. Divida em dois pedidos.');
+  const sx=ow/width, sy=oh/heightCm;
+  let blob=null;
+  // Chapa curta: um canvas só (o PNG do navegador comprime um pouco melhor).
+  if(oh<=16000&&ow*oh<=100e6){
+    const out=document.createElement('canvas'); out.width=ow; out.height=oh;
+    drawGangPieces(out.getContext('2d'),sx,sy,top);
+    blob=await new Promise(r=>out.toBlob(r,'image/png'));
+    out.width=out.height=0; // libera a memória
+  }
+  if(!blob){
+    if(typeof CompressionStream==='undefined') throw new Error('A chapa ficou comprida demais para este navegador. Atualize o navegador ou use o Chrome.');
+    blob=await encodePngInStrips(ow,oh,dpi,(ctx,y0)=>drawGangPieces(ctx,sx,sy,top+y0/sy),onProgress);
+  }
   return {blob, widthCm:width, heightCm:Number(heightCm.toFixed(2)), widthPx:ow, heightPx:oh, dpi};
 }
 /* Cada arte da chapa vai também separada, no arquivo original (PNG, PDF,
@@ -3723,7 +3783,7 @@ async function createGangOrder(){
   const btn=$('#checkoutBtnGang');btn.disabled=true; // evita pedido duplicado no clique duplo
   try{
     stat('#checkoutStatusGang','Gerando chapa...',true);
-    const p=await exportGangSheet();
+    const p=await exportGangSheet(f=>stat('#checkoutStatusGang',`Gerando chapa... ${Math.round(f*100)}%`,true));
     const totalQty=gangItems.reduce((a,it)=>a+it.qty,0);
     const data={
       sale_type:'DTF_ONLY',
