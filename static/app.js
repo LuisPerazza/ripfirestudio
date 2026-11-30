@@ -545,7 +545,7 @@ function bind(){
   canvas.onpointerdown=pointerDown;canvas.onpointermove=pointerMove;window.onpointerup=()=>{dragging=null;if(shirtResize){canvas.hasPointerCapture(shirtResize.pointerId)&&canvas.releasePointerCapture(shirtResize.pointerId);shirtResize=null}};
   $('#checkoutBtn').onclick=createOrder;$('#refreshOrders').onclick=enterAdmin;
   $('#gangDropClear').onclick=ev=>{ev.preventDefault();ev.stopPropagation();clearGangPending();stat('#gangAddStatus','',true);};
-  $('#gangUpload').onchange=onGangUpload;$('#gangAddBtn').onclick=addGangImage;$('#gangAuto').onclick=()=>autoArrangeGang(true);$('#gangReorganize').onclick=()=>autoArrangeGang(true);
+  $('#gangUpload').onchange=onGangUpload;$('#gangAddBtn').onclick=addGangImage;$('#gangAuto').onclick=()=>autoArrangeGang(true);$('#gangReorganize').onclick=()=>autoArrangeGang(true,false);
   $('#gangGenerateAI').onclick=generateGangAI;
   const gangDropEl=$('#gangDrop');
   ['dragenter','dragover'].forEach(evt=>gangDropEl.addEventListener(evt,ev=>{ev.preventDefault();gangDropEl.classList.add('drag')}));
@@ -3330,35 +3330,84 @@ function renderGangList(){
   });
 }
 
-/* Empacotamento por "prateleiras": ordena as peças da mais alta pra mais
-   baixa e vai enchendo linhas dentro da largura do rolo, tentando girar
-   90° a peça quando isso ajuda a aproveitar melhor o espaço restante. */
-function packGangSheet(){
+/* Encaixe automático das peças na chapa (MaxRects, "mais embaixo e mais à
+   esquerda"): cada peça vai no buraco livre mais alto possível, inclusive ao
+   lado e embaixo das outras, e pode deitar (90°) quando isso economiza chapa.
+   Testa algumas ordens (mais alta, maior área, maior lado...) e fica com a
+   que der a chapa mais curta. rotate=false mantém todas em pé. */
+function packPieces(list,W,gap,rotate){
+  const BW=W-gap; // origem em (gap,gap); cada peça leva o espaçamento à direita e embaixo
+  let free=[{x:0,y:0,w:BW,h:1e7}], placed=[];
+  const fits=(f,w,h)=>w<=f.w+1e-6&&h<=f.h+1e-6;
+  for(const p of list){
+    const opts=[[p.wCm,p.hCm,0]];
+    if(rotate||p.wCm>W-2*gap+1e-6) opts.push([p.hCm,p.wCm,90]);
+    let best=null;
+    for(const [w0,h0,angle] of opts){
+      if(angle===0&&p.wCm>W-2*gap+1e-6&&opts.length>1) continue; // não cabe em pé
+      const w=Math.min(w0,W-2*gap)+gap, h=h0+gap;
+      for(const f of free){
+        if(!fits(f,w,h)) continue;
+        const score=[f.y+h,f.x];
+        if(!best||score[0]<best.score[0]-1e-6||(Math.abs(score[0]-best.score[0])<1e-6&&score[1]<best.score[1]))
+          best={x:f.x,y:f.y,w,h,angle,score};
+      }
+    }
+    if(!best) return null;
+    placed.push({...p,xCm:best.x+gap,yCm:best.y+gap,wCm:best.w-gap,hCm:best.h-gap,angle:best.angle});
+    // Corta os espaços livres que a peça ocupou (MaxRects).
+    const r=best, next=[];
+    for(const f of free){
+      if(r.x>=f.x+f.w||r.x+r.w<=f.x||r.y>=f.y+f.h||r.y+r.h<=f.y){ next.push(f); continue; }
+      if(r.x>f.x) next.push({x:f.x,y:f.y,w:r.x-f.x,h:f.h});
+      if(r.x+r.w<f.x+f.w) next.push({x:r.x+r.w,y:f.y,w:f.x+f.w-(r.x+r.w),h:f.h});
+      if(r.y>f.y) next.push({x:f.x,y:f.y,w:f.w,h:r.y-f.y});
+      if(r.y+r.h<f.y+f.h) next.push({x:f.x,y:r.y+r.h,w:f.w,h:f.y+f.h-(r.y+r.h)});
+    }
+    free=next.filter((a,ai)=>a.w>1e-6&&a.h>1e-6&&!next.some((b,bi)=>bi!==ai&&
+      a.x>=b.x-1e-9&&a.y>=b.y-1e-9&&a.x+a.w<=b.x+b.w+1e-9&&a.y+a.h<=b.y+b.h+1e-9&&(bi<ai||!(b.x>=a.x-1e-9&&b.y>=a.y-1e-9&&b.x+b.w<=a.x+a.w+1e-9&&b.y+b.h<=a.y+a.h+1e-9))));
+  }
+  return placed;
+}
+// O jeito antigo (prateleiras): reserva para chapas com muitas peças.
+function packShelves(pieces,width,gap){
+  pieces=[...pieces].sort((a,b)=>b.hCm-a.hCm);
+  let x=gap, y=gap, shelfH=0;
+  return pieces.map(p=>{
+    let w=p.wCm, h=p.hCm, angle=0;
+    if(w>width-2*gap && h<=width-2*gap){ [w,h]=[h,w]; angle=90; }
+    if(x+w > width-gap+1e-6){ y+=shelfH+gap; x=gap; shelfH=0; }
+    w=Math.min(w,width-2*gap);
+    const out={...p, xCm:x, yCm:y, wCm:w, hCm:h, angle};
+    x+=w+gap; shelfH=Math.max(shelfH,h);
+    return out;
+  });
+}
+function packGangSheet(rotate=true){
   const width=sheetWidthCm(), gap=0.6;
   const pieces=[];
   gangItems.forEach(it=>{
     for(let i=0;i<it.qty;i++) pieces.push({itemId:it.id,img:it.img,wCm:it.wCm,hCm:it.hCm,flipX:false,flipY:false});
   });
-  pieces.sort((a,b)=>b.hCm-a.hCm);
-
-  let x=gap, y=gap, shelfH=0;
-  const placed=[];
-  pieces.forEach(p=>{
-    let w=p.wCm, h=p.hCm, angle=0;
-    if(w>width-2*gap && h<=width-2*gap){ [w,h]=[h,w]; angle=90; }
-    if(x+w > width-gap){ y+=shelfH+gap; x=gap; shelfH=0; }
-    if(w>width-2*gap){
-      // Peça maior que o rolo mesmo girada: encaixa do jeito que dá.
-      w=Math.min(w,width-2*gap);
+  const bottom=pl=>pl.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0);
+  let best=packShelves(pieces,width,gap);
+  if(pieces.length<=250){
+    const orders=[
+      (a,b)=>b.hCm-a.hCm||b.wCm-a.wCm,
+      (a,b)=>b.wCm*b.hCm-a.wCm*a.hCm,
+      (a,b)=>Math.max(b.wCm,b.hCm)-Math.max(a.wCm,a.hCm),
+      (a,b)=>b.wCm-a.wCm||b.hCm-a.hCm,
+    ];
+    // Girar nem sempre ganha: o Automático testa com e sem girar e fica com o melhor.
+    for(const rot of rotate?[true,false]:[false]) for(const o of orders){
+      const pl=packPieces([...pieces].sort(o),width,gap,rot);
+      if(pl&&bottom(pl)<bottom(best)-1e-6) best=pl;
     }
-    placed.push({...p, xCm:x, yCm:y, wCm:w, hCm:h, angle});
-    x+=w+gap; shelfH=Math.max(shelfH,h);
-  });
-  const totalH=y+shelfH+gap;
-  return {placed, totalH: Math.max(totalH, sheetMinHeightCm())};
+  }
+  return {placed:best, totalH:Math.max(bottom(best)+gap, sheetMinHeightCm())};
 }
-function autoArrangeGang(rerender){
-  const {placed,totalH}=packGangSheet();
+function autoArrangeGang(rerender,rotate=true){
+  const {placed,totalH}=packGangSheet(rotate);
   gangPieces=placed; gangHeightCm=totalH;
   gangAnchor=null; setGangSelection([]);
   if(rerender) renderGangCanvas();
