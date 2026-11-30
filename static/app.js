@@ -451,6 +451,11 @@ async function init(){
   window.addEventListener('hashchange',openAdminFromHash);
   restoreAdminSession();
   openAdminFromHash();
+  // Link do e-mail de lembrete (/#carrinho): abre o carrinho (ou o login antes).
+  if(location.hash==='#carrinho'){
+    history.replaceState(null,'',location.pathname+location.search);
+    if(currentCustomer) tab('cart'); else openAuthModal();
+  }
   openResetFromUrl();
   handlePaymentReturn();  // volta do Mercado Pago (?mp=retorno)
 }
@@ -3140,6 +3145,20 @@ async function pdfPreview(f){
   doc.destroy();
   return {url:await canvasToURL(c), widthCm:base.width/72*2.54};
 }
+// PDF é vetor: na hora de gerar a chapa, desenha de novo na resolução exata da
+// impressão (a prévia do editor tem no máximo ~4000 px e sairia borrada grande).
+async function pdfRenderAt(f,pxW){
+  await needGangLib('pdf');
+  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer())}).promise;
+  const page=await doc.getPage(1), base=page.getViewport({scale:1});
+  let scale=pxW/base.width;
+  scale=Math.min(scale,14000/Math.max(base.width,base.height)); // teto de memória
+  const vp=page.getViewport({scale}), c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(vp.width)); c.height=Math.max(1,Math.round(vp.height));
+  await page.render({canvasContext:c.getContext('2d'),viewport:vp,background:'rgba(0,0,0,0)'}).promise;
+  doc.destroy();
+  return c;
+}
 async function tiffPreview(f){
   await needGangLib('tiff');
   const buf=await f.arrayBuffer(), ifds=UTIF.decode(buf), ifd=ifds[0];
@@ -3261,6 +3280,27 @@ function appendGangPieces(it){
   }
   recalcGangCanvasHeight();
 }
+/* Resolução real da arte no tamanho escolhido: pixels do arquivo ÷ polegadas.
+   Abaixo de 150 dpi a impressão pode sair pixelada; abaixo de 100, quase certo.
+   PDF é vetor (não perde qualidade): não avisa. */
+const DPI_WARN=150, DPI_BAD=100;
+function itemDpi(it){
+  if(it.kind==='pdf') return null;
+  const px=it.img&&(it.img.naturalWidth||it.img.width);
+  return px&&it.wCm?Math.round(px/(it.wCm/2.54)):null;
+}
+function dpiLevel(it){const d=itemDpi(it);return d==null?'':d<DPI_BAD?'bad':d<DPI_WARN?'warn':''}
+// Aproveitamento: área coberta por arte ÷ área da chapa até a última peça.
+function updateGangUsage(){
+  const el=$('#gangUsage'); if(!el) return;
+  if(!gangPieces.length){ el.hidden=true; return; }
+  const used=Math.max(...gangPieces.map(p=>p.yCm+p.hCm))+0.6;
+  const art=gangPieces.reduce((a,p)=>a+p.wCm*p.hCm,0);
+  const pct=Math.min(100,Math.round(art/(sheetWidthCm()*used)*100));
+  el.hidden=false;
+  el.className='gang-usage '+(pct>=75?'good':pct>=50?'ok':'low');
+  el.innerHTML=`Aproveitamento <b>${pct}%</b> · ${fmtCm(used/100).replace(/,0$/,'')} m`;
+}
 /* Lista "Imagens": cada arte com a medida (largura × altura) e a quantidade.
    A medida é a mesma da chapa: esticar uma peça na chapa muda a medida da arte
    (e de todas as cópias dela), e mudar aqui muda as peças na chapa. */
@@ -3304,7 +3344,7 @@ function renderGangList(){
     <div class="gl-item" data-item="${it.id}">
       <div class="gl-top">
         <img src="${it.url}" alt="">
-        <div class="gl-name"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${fmtCm(it.wCm)} × ${fmtCm(it.hCm)} cm · ${it.qty} ${it.qty===1?'peça':'peças'}</small></div>
+        <div class="gl-name"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${fmtCm(it.wCm)} × ${fmtCm(it.hCm)} cm · ${it.qty} ${it.qty===1?'peça':'peças'}</small>${dpiLevel(it)?`<small class="gl-dpi ${dpiLevel(it)}" title="A arte tem poucos pixels para esse tamanho. Diminua a largura ou use um arquivo com mais resolução.">⚠ ${itemDpi(it)} dpi · ${dpiLevel(it)==='bad'?'vai sair pixelada':'pode sair pixelada'}</small>`:''}</div>
         <button type="button" class="gl-del" data-del="${it.id}" title="Remover" aria-label="Remover ${esc(it.name)}">🗑</button>
       </div>
       <div class="gl-controls">
@@ -3484,7 +3524,17 @@ function renderGangCanvas(){
     gctx.strokeRect(x,y,w,h);
     drawDimBadge(gctx, p.wCm.toFixed(1)+'cm', x+w/2, y+7, false);
     drawDimBadge(gctx, p.hCm.toFixed(1)+'cm', x+7, y+h/2, true);
+    const it=gangItems.find(g=>g.id===p.itemId), lvl=it&&dpiLevel(it);
+    if(lvl){ // aviso de baixa resolução no canto da peça
+      gctx.save(); gctx.font='bold 10px Arial';
+      const t=`⚠ ${itemDpi(it)} dpi`, tw=gctx.measureText(t).width+8;
+      gctx.fillStyle=lvl==='bad'?'#d63031':'#e67e22';
+      gctx.fillRect(x+w-tw-3,y+h-17,tw,14);
+      gctx.fillStyle='#fff'; gctx.textBaseline='middle'; gctx.fillText(t,x+w-tw+1,y+h-10);
+      gctx.restore();
+    }
   });
+  updateGangUsage();
   if(gangMarquee){
     const x1=gangMarquee.x1*GANG_SCALE, y1=gangMarquee.y1*GANG_SCALE, x2=gangMarquee.x2*GANG_SCALE, y2=gangMarquee.y2*GANG_SCALE;
     gctx.save();
@@ -3789,6 +3839,14 @@ async function createGangOrder(){
     meta:`${fmtCm(dims.width)} × ${fmtCm(hCm)} cm · ${items.length} ${items.length===1?'imagem':'imagens'}`},
     async report=>{
       report('Gerando chapa...',0);
+      // Artes em PDF: redesenha na resolução da impressão antes de montar a chapa.
+      for(const it of items){
+        if(it.kind!=='pdf'||!it.file) continue;
+        try{
+          const hi=await pdfRenderAt(it.file,Math.round(it.wCm/2.54*(Number(CONFIG.dpi)||300)));
+          pieces.forEach(p=>{ if(p.itemId===it.id) p.img=hi; });
+        }catch(e){ console.warn('PDF em alta resolução falhou; usando a prévia',e); }
+      }
       // Vai só a chapa (as artes separadas não sobem mais: envio bem menor).
       const p=await exportGangSheet(f=>report(`Gerando chapa... ${Math.round(f*100)}%`,f),pieces);
       data.sources=items.map(it=>({type:'image',origin:it.premiumId?'PREMIUM':'UPLOAD',premium_id:it.premiumId||null,name:it.name,width_cm:it.wCm,height_cm:it.hCm,qty:it.qty,format:'png'}));

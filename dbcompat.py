@@ -286,6 +286,9 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS cart_id TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at DOUBLE PRECISION NOT NULL DEFAULT 0;
 -- Conta interna (produção da Ripfire): pedidos aprovados sem cobrança, payment_ref INTERNO.
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS internal INTEGER NOT NULL DEFAULT 0;
+-- Lembrete de carrinho: último e-mail e se o cliente desligou.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS cart_reminded_at DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS cart_mail_off INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS orders_cart_idx ON orders (cart_id);
 
 CREATE TABLE IF NOT EXISTS cart_items (

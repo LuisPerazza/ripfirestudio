@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+from html import escape as html_escape
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
@@ -316,6 +317,10 @@ def init_db():
             # Quando aceitou Termos e Política (LGPD: a loja precisa provar o aceite).
             # 0 = conta de antes desse registro.
             con.execute("ALTER TABLE customers ADD COLUMN terms_accepted_at REAL NOT NULL DEFAULT 0")
+        if "cart_reminded_at" not in customer_cols:
+            # Lembrete de carrinho: quando saiu o último e-mail e se o cliente pediu pra parar.
+            con.execute("ALTER TABLE customers ADD COLUMN cart_reminded_at REAL NOT NULL DEFAULT 0")
+            con.execute("ALTER TABLE customers ADD COLUMN cart_mail_off INTEGER NOT NULL DEFAULT 0")
         if "internal" not in customer_cols:
             # Conta interna (produção da Ripfire): pedidos aprovados sem cobrança (payment_ref INTERNO).
             con.execute("ALTER TABLE customers ADD COLUMN internal INTEGER NOT NULL DEFAULT 0")
@@ -4510,6 +4515,118 @@ def send_email(to: str, subject: str, text: str, html: str):
         threading.Thread(target=run, daemon=True).start()
 
 
+# ---------- Lembrete de carrinho ----------
+# Cliente com itens parados no carrinho há mais de CART_REMIND_HOURS recebe um
+# e-mail (um só por carrinho: só sai de novo se ele adicionar outro item).
+# Conta interna e Admin não recebem. O link do e-mail desliga os lembretes.
+CART_REMIND_HOURS = 24
+SALE_LABELS = {"FINISHED_SHIRT": "Camisa pronta", "DTF_PLUS_SHIRT": "DTF + camisa", "DTF_ONLY": "Chapa de DTF",
+               "PREMIUM_SUB": "Premium", "DIGITAL_ART": "Arte digital"}
+
+
+def mail_secret() -> bytes:
+    secret = get_setting("mail_secret")
+    if not secret:
+        secret = secrets.token_hex(32)
+        set_setting("mail_secret", secret)
+    return secret.encode()
+
+
+def cart_mail_token(customer_id: str) -> str:
+    return hmac.new(mail_secret(), f"cart-off:{customer_id}".encode(), "sha256").hexdigest()[:32]
+
+
+def brl(v: float) -> str:
+    return f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def cart_reminder_email(customer: dict[str, Any], items: list[dict[str, Any]]) -> tuple[str, str, str]:
+    store = str(CONFIG.get("store_name") or "Ripfire Studio")
+    base = site_url() or "https://ripfirestudio.onrender.com"
+    cart_link = base + "/#carrinho"
+    off_link = f"{base}/api/cart/reminders/off?c={urllib.parse.quote(customer['id'])}&t={cart_mail_token(customer['id'])}"
+    first = (customer.get("full_name") or "").split(" ")[0].replace("<", "")
+    total = sum(float(i["total"] or 0) for i in items)
+    until = time.strftime("%d/%m", time.localtime(min(float(i["created_at"]) for i in items) + CART_DAYS * 86400))
+    n = len(items)
+    subject = f"Seu carrinho na {store} está esperando"
+    lines = [f"- {SALE_LABELS.get(i['sale_type'], i['sale_type'])}: {brl(i['total'])}" for i in items]
+    text = (f"Olá{', ' + first if first else ''}!\n\nVocê deixou {n} {'item' if n == 1 else 'itens'} no carrinho:\n"
+            + "\n".join(lines) + f"\nTotal: {brl(total)}\n\nAs artes ficam guardadas até {until}. Para finalizar:\n{cart_link}\n\n"
+            f"Não quer mais receber este lembrete? {off_link}\n")
+    rows = "".join(f"<tr><td style='padding:6px 0'>{SALE_LABELS.get(i['sale_type'], i['sale_type'])}</td>"
+                   f"<td style='padding:6px 0;text-align:right'><b>{brl(i['total'])}</b></td></tr>" for i in items)
+    html = (f"<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#222'>"
+            f"<h2 style='margin:0 0 12px'>{store}</h2><p>Olá{', ' + first if first else ''}!</p>"
+            f"<p>Você deixou {n} {'item' if n == 1 else 'itens'} no carrinho:</p>"
+            f"<table style='width:100%;border-collapse:collapse;border-top:1px solid #eee'>{rows}"
+            f"<tr><td style='padding:8px 0;border-top:1px solid #eee'>Total</td><td style='padding:8px 0;border-top:1px solid #eee;text-align:right'><b>{brl(total)}</b></td></tr></table>"
+            f"<p>As artes ficam guardadas até <b>{until}</b>.</p>"
+            f"<p><a href=\"{cart_link}\" style='display:inline-block;background:#9b59b6;color:#fff;padding:12px 20px;"
+            f"border-radius:8px;text-decoration:none;font-weight:bold'>Finalizar meu pedido</a></p>"
+            f"<p style='font-size:12px;color:#888'>Não quer mais receber este lembrete? "
+            f"<a href=\"{off_link}\" style='color:#888'>Clique aqui</a>.</p></div>")
+    return subject, text, html
+
+
+def cart_reminder_pass() -> int:
+    """Manda os lembretes pendentes. Devolve quantos saíram."""
+    if not mail_provider():
+        return 0
+    now = time.time()
+    with db() as con:
+        groups = con.execute(
+            """SELECT c.id, c.email, c.full_name, c.cart_reminded_at, MAX(i.created_at) AS newest
+               FROM cart_items i JOIN customers c ON c.id = i.customer_id
+               WHERE c.internal = 0 AND c.cart_mail_off = 0 AND c.email != ''
+               GROUP BY c.id, c.email, c.full_name, c.cart_reminded_at"""
+        ).fetchall()
+    sent = 0
+    for g in groups:
+        g = dict(g)
+        if g["newest"] > now - CART_REMIND_HOURS * 3600 or g["cart_reminded_at"] >= g["newest"]:
+            continue
+        items = [i for i in cart_rows(g["id"]) if float(i["created_at"]) > now - CART_DAYS * 86400]
+        if not items:
+            continue
+        with db() as con:  # marca antes de mandar: nunca sai dois e-mails do mesmo carrinho
+            con.execute("UPDATE customers SET cart_reminded_at=? WHERE id=?", (now, g["id"]))
+        send_email(g["email"], *cart_reminder_email(g, items))
+        sent += 1
+    if sent:
+        print(f"[carrinho] {sent} lembrete(s) enviado(s)")
+    return sent
+
+
+def cart_reminder_loop():
+    time.sleep(120)  # deixa o servidor subir
+    while True:
+        try:
+            cart_reminder_pass()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[carrinho] lembrete falhou: {exc}")
+        time.sleep(1800)
+
+
+@app.on_event("startup")
+def start_cart_reminders():
+    # Roda no Render (uvicorn app:app) e no PC; sem provedor de e-mail não faz nada.
+    threading.Thread(target=cart_reminder_loop, daemon=True).start()
+
+
+@app.get("/api/cart/reminders/off", response_class=HTMLResponse)
+def cart_reminders_off(c: str = "", t: str = ""):
+    ok = bool(c) and hmac.compare_digest(t.encode(), cart_mail_token(c).encode())
+    if ok:
+        with db() as con:
+            con.execute("UPDATE customers SET cart_mail_off=1 WHERE id=?", (c,))
+    store = html_escape(str(CONFIG.get("store_name") or "Ripfire Studio"))
+    msg = "Pronto: você não vai mais receber lembretes do carrinho." if ok else "Link inválido."
+    return (f"<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+            f"<title>{store}</title><div style='font-family:Arial,sans-serif;max-width:480px;margin:60px auto;text-align:center'>"
+            f"<h2>{store}</h2><p>{msg}</p><p><a href='/'>Voltar ao site</a></p></div>")
+
+
 def reset_email(link: str, name: str, admin: bool) -> tuple[str, str, str]:
     store = str(CONFIG.get("store_name") or "Ripfire Studio")
     what = "do Admin da " + store if admin else "da sua conta na " + store
@@ -4679,6 +4796,8 @@ PUBLIC_ROUTES = {
     ("POST", "/api/payments/webhook"), ("POST", "/api/payments/mercadopago"),
     # LGPD (vale também pra quem não tem conta) e contagem anônima de visitas
     ("POST", "/api/lgpd/requests"), ("POST", "/api/metrics/hit"),
+    # Desligar o lembrete de carrinho pelo link do e-mail (conferido pelo token)
+    ("GET", "/api/cart/reminders/off"),
 }
 AUTH_DEPENDENCIES = {"require_admin", "require_admin_setup", "require_staff", "require_staff_login", "require_customer", "require_art_viewer", "require_buyer"}
 
