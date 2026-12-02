@@ -1919,19 +1919,25 @@ def register_customer(payload: CustomerRegister, request: Request) -> dict[str, 
         raise HTTPException(400, "E-mail inválido.")
     check_new_password(password, personal=(email, profile["full_name"]))
 
+    exists_msg = "Já existe uma conta com esse e-mail. Use \"Entrar\"."
     with db() as con:
         existing = con.execute("SELECT id FROM customers WHERE email=?", (email,)).fetchone()
         if existing:
-            raise HTTPException(409, "Já existe uma conta com esse e-mail.")
-        cid = uuid.uuid4().hex[:12]
-        con.execute(
-            """INSERT INTO customers
-               (id,created_at,email,password_hash,full_name,phone,cep,address_number,document,terms_accepted_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (cid, time.time(), email, hash_password(password), profile["full_name"], profile["phone"],
-             profile["cep"], profile["address_number"], profile["document"], time.time())
-        )
-        row = con.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+            raise HTTPException(409, exists_msg)
+    cid = uuid.uuid4().hex[:12]
+    try:
+        with db() as con:
+            con.execute(
+                """INSERT INTO customers
+                   (id,created_at,email,password_hash,full_name,phone,cep,address_number,document,terms_accepted_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (cid, time.time(), email, hash_password(password), profile["full_name"], profile["phone"],
+                 profile["cep"], profile["address_number"], profile["document"], time.time())
+            )
+            row = con.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+    except dbcompat.IntegrityError:
+        # Dois cadastros iguais ao mesmo tempo (clique duplo): o 1º criou a conta.
+        raise HTTPException(409, exists_msg)
     return new_session(dict(row))
 
 
@@ -2686,6 +2692,19 @@ def library_art_thumb(art_id: str):
         return FileResponse(THUMB_PLACEHOLDER, media_type="image/webp",
                             headers={"Cache-Control": "no-store", "X-Thumb-Missing": "1"})
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/admin/library/missing-thumbs", dependencies=[Depends(require_admin)])
+def library_missing_thumbs() -> dict[str, Any]:
+    """Artes sem miniatura guardada (o painel do Admin completa pelo navegador)."""
+    with db() as con:
+        rows = con.execute("SELECT id, name FROM library_arts ORDER BY created_at").fetchall()
+    if STORE:
+        have = {f["name"] for f in STORE.list_files(DIGITAL_CACHE_DIR)}
+    else:
+        have = {p.name for p in DIGITAL_CACHE_DIR.glob("*.webp")}
+    return {"missing": [{"id": r["id"], "name": r["name"]} for r in rows
+                        if f"lib_{r['id']}_{THUMB_PX}.webp" not in have]}
 
 
 @app.post("/api/admin/library/arts/{art_id}/thumb", dependencies=[Depends(require_admin)])

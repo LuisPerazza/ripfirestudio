@@ -404,7 +404,11 @@ async function submitLogin(){
     setTimeout(()=>$('#authModal').close(),500);
   }catch(e){ stat('#authStatus',e.message,false); }
 }
+// Clique duplo em "Criar conta" mandava dois cadastros: o 2º dava erro na tela
+// mesmo com a conta criada. Enquanto um envio está em andamento, ignora o outro.
+let registerBusy=false;
 async function submitRegister(){
+  if(registerBusy) return;
   const payload={
     full_name:$('#regName').value.trim(),
     email:$('#regEmail').value.trim(),
@@ -415,6 +419,8 @@ async function submitRegister(){
     document:$('#regDocument').value.trim()
   };
   if(!payload.full_name||!payload.email||!payload.password) return stat('#authStatus','Preencha nome, e-mail e senha.',false);
+  registerBusy=true;
+  stat('#authStatus','Criando sua conta...',true);
   try{
     const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const d=await r.json().catch(()=>({}));
@@ -424,6 +430,7 @@ async function submitRegister(){
     stat('#authStatus','Conta criada!',true);
     setTimeout(()=>$('#authModal').close(),500);
   }catch(e){ stat('#authStatus',e.message,false); }
+  finally{ registerBusy=false; }
 }
 function logoutCustomer(){
   if(currentCustomer?.token) fetch('/api/auth/logout',{method:'POST',headers:customerHeaders()}).catch(()=>{});
@@ -2311,6 +2318,29 @@ async function enterAdmin(){
   $$('[data-adm]').forEach(b=>b.hidden=!!allowed&&!allowed.includes(b.dataset.adm));
   if(allowed&&!allowed.includes(ADM.pane)) ADM.pane='orders';
   admShow(ADM.pane);
+  if(adminRole==='admin') setTimeout(fixAllMissingThumbs,3000);
+}
+/* Artes da biblioteca sem miniatura (grandes demais pro servidor): o navegador
+   do Admin faz as que faltam, em segundo plano, toda vez que ele abre o painel.
+   Antes só acontecia navegando pela pasta da arte, e 10 artes ficaram sem prévia. */
+let thumbSweepDone=false;
+async function fixAllMissingThumbs(){
+  if(thumbSweepDone||fixingThumbs||!staffArts()) return;
+  thumbSweepDone=true;
+  let missing=[];
+  try{ missing=(await libAdminFetch('/api/admin/library/missing-thumbs')).missing||[]; }catch{ thumbSweepDone=false; return; }
+  if(!missing.length) return;
+  console.info(`[miniaturas] gerando ${missing.length} prévia(s) da biblioteca`);
+  fixingThumbs=true;
+  try{
+    for(const a of missing){
+      try{
+        const f=await fetch(`/api/library/arts/${a.id}/file`,{headers:adminHeaders()});
+        if(!f.ok) continue;
+        await sendArtThumb(a.id,await f.blob());
+      }catch(e){ console.warn('miniatura',a.id,e); }
+    }
+  }finally{ fixingThumbs=false; }
 }
 function bindAdmin(){
   $$('[data-adm]').forEach(b=>b.onclick=()=>admShow(b.dataset.adm));
