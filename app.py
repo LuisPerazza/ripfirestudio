@@ -317,6 +317,12 @@ def init_db():
             # Quando aceitou Termos e Política (LGPD: a loja precisa provar o aceite).
             # 0 = conta de antes desse registro.
             con.execute("ALTER TABLE customers ADD COLUMN terms_accepted_at REAL NOT NULL DEFAULT 0")
+        if "nickname" not in customer_cols:
+            # Perfil: como quer ser chamado, Instagram, endereço completo e a foto
+            # (avatar_at = quando a foto foi enviada; 0 = sem foto).
+            for col in ("nickname", "instagram", "street", "district", "city", "state", "complement"):
+                con.execute(f"ALTER TABLE customers ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            con.execute("ALTER TABLE customers ADD COLUMN avatar_at REAL NOT NULL DEFAULT 0")
         if "cart_reminded_at" not in customer_cols:
             # Lembrete de carrinho: quando saiu o último e-mail e se o cliente pediu pra parar.
             con.execute("ALTER TABLE customers ADD COLUMN cart_reminded_at REAL NOT NULL DEFAULT 0")
@@ -520,29 +526,97 @@ def public_customer(row: dict[str, Any]) -> dict[str, Any]:
         "document": row["document"],
         "premium_until": row.get("premium_until") or 0,
         "created_at": row.get("created_at") or 0,
+        "nickname": row.get("nickname") or "",
+        "instagram": row.get("instagram") or "",
+        "street": row.get("street") or "",
+        "district": row.get("district") or "",
+        "city": row.get("city") or "",
+        "state": row.get("state") or "",
+        "complement": row.get("complement") or "",
+        "avatar_url": avatar_url(row),
+        "cart_emails": not row.get("cart_mail_off"),
         # Conta criada pelo Google não tem senha: o perfil mostra "Criar senha".
         "has_password": bool(row.get("password_hash")),
     }
 
 
+UF_LIST = {"AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR",
+           "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"}
+
+
+def clean_text(v: str, limit: int) -> str:
+    """Texto de uma linha: sem quebras, espaços repetidos nem caracteres de controle."""
+    v = re.sub(r"[\x00-\x1f\x7f]", " ", v or "")
+    return re.sub(r"\s+", " ", v).strip()[:limit]
+
+
+def clean_profile_extra(p: "ProfileUpdate") -> dict[str, Any]:
+    """Campos extras do perfil. Só volta o que veio (None fica de fora)."""
+    out: dict[str, Any] = {}
+    if p.nickname is not None:
+        out["nickname"] = clean_text(p.nickname, 40)
+    if p.instagram is not None:
+        ig = clean_text(p.instagram, 80)
+        ig = re.sub(r"^(https?://)?(www\.)?instagram\.com/", "", ig, flags=re.I).strip("/@ ")
+        if ig and not re.fullmatch(r"[A-Za-z0-9._]{1,30}", ig):
+            raise HTTPException(400, "Instagram inválido: use só o @ (letras, números, ponto e _).")
+        out["instagram"] = ig
+    for key, limit in (("street", 120), ("district", 80), ("city", 80), ("complement", 80)):
+        val = getattr(p, key)
+        if val is not None:
+            out[key] = clean_text(val, limit)
+    if p.state is not None:
+        uf = clean_text(p.state, 2).upper()
+        if uf and uf not in UF_LIST:
+            raise HTTPException(400, "Estado (UF) inválido.")
+        out["state"] = uf
+    if p.cart_emails is not None:
+        out["cart_mail_off"] = 0 if p.cart_emails else 1
+    return out
+
+
 def clean_profile(full_name: str, phone: str, cep: str, address_number: str, document: str) -> dict[str, str]:
     """Validação dos dados do cliente, igual no cadastro e no "Meus dados"."""
     profile = {
-        "full_name": full_name.strip(),
+        "full_name": clean_text(full_name, 120),
         "phone": only_digits(phone),
         "cep": only_digits(cep),
-        "address_number": address_number.strip(),
+        "address_number": clean_text(address_number, 20),
         "document": only_digits(document),
     }
     if not profile["full_name"]:
         raise HTTPException(400, "Informe o nome completo.")
-    if profile["phone"] and len(profile["phone"]) < 8:
-        raise HTTPException(400, "Telefone inválido.")
+    # O preenchimento automático do navegador às vezes joga e-mail, telefone ou
+    # CPF no campo do nome: nome de verdade tem letra e não tem @.
+    if "@" in profile["full_name"] or not re.search(r"[^\W\d_]", profile["full_name"]):
+        raise HTTPException(400, "Nome inválido: confira o campo Nome.")
+    if profile["address_number"] and not re.fullmatch(r"[0-9A-Za-z\- /]{1,20}", profile["address_number"]):
+        raise HTTPException(400, "Número do endereço inválido (ex.: 123, 45A ou S/N).")
+    if profile["phone"] and not 10 <= len(profile["phone"]) <= 13:
+        raise HTTPException(400, "WhatsApp inválido: use DDD + número, ex.: (47) 99999-9999.")
     if profile["cep"] and len(profile["cep"]) != 8:
         raise HTTPException(400, "CEP inválido, use o formato 00000-000.")
-    if profile["document"] and len(profile["document"]) not in (11, 14):
-        raise HTTPException(400, "CPF/CNPJ inválido.")
+    if profile["document"] and not valid_cpf_cnpj(profile["document"]):
+        raise HTTPException(400, "CPF/CNPJ inválido: confira os números.")
     return profile
+
+
+def valid_cpf_cnpj(doc: str) -> bool:
+    """Confere os dígitos verificadores (pega número de telefone ou lixo no campo)."""
+    if len(doc) == 11 and len(set(doc)) > 1:
+        for n in (9, 10):
+            s = sum(int(doc[i]) * (n + 1 - i) for i in range(n))
+            if (s * 10 % 11) % 10 != int(doc[n]):
+                return False
+        return True
+    if len(doc) == 14 and len(set(doc)) > 1:
+        for n, w in ((12, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]), (13, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])):
+            s = sum(int(doc[i]) * w[i] for i in range(n))
+            d = 0 if s % 11 < 2 else 11 - s % 11
+            if d != int(doc[n]):
+                return False
+        return True
+    return False
 
 
 # Depois disso o login vence e o cliente entra de novo (um token vazado não
@@ -615,6 +689,15 @@ class ProfileUpdate(BaseModel):
     cep: str = ""
     address_number: str = ""
     document: str = ""
+    # Campos do perfil novo: None = não mexe (versão antiga da página).
+    nickname: str | None = None
+    instagram: str | None = None
+    street: str | None = None
+    district: str | None = None
+    city: str | None = None
+    state: str | None = None
+    complement: str | None = None
+    cart_emails: bool | None = None
 
 
 class PasswordChange(BaseModel):
@@ -2105,14 +2188,116 @@ def staff_order_placement(order_id: str, side: str, staff: dict[str, Any] = Depe
 @app.patch("/api/me")
 def update_me(payload: ProfileUpdate, customer: dict[str, Any] = Depends(require_customer)) -> dict[str, Any]:
     profile = clean_profile(payload.full_name, payload.phone, payload.cep, payload.address_number, payload.document)
+    profile.update(clean_profile_extra(payload))
+    cols = list(profile)  # nomes fixos (vêm do código, não do cliente)
     with db() as con:
         con.execute(
-            "UPDATE customers SET full_name=?, phone=?, cep=?, address_number=?, document=? WHERE id=?",
-            (profile["full_name"], profile["phone"], profile["cep"], profile["address_number"],
-             profile["document"], customer["id"])
+            f"UPDATE customers SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
+            (*[profile[c] for c in cols], customer["id"])
         )
         row = con.execute("SELECT * FROM customers WHERE id=?", (customer["id"],)).fetchone()
     return public_customer(dict(row))
+
+
+# ---------- Foto do perfil ----------
+# O navegador já manda a foto cortada e pequena; o servidor confere e regrava
+# em 256x256 webp. O link leva uma assinatura: só quem recebe o link (o próprio
+# cliente e o Admin) consegue abrir, sem precisar do token no <img>.
+AVATAR_DIR = BASE / "data" / "avatars"
+AVATAR_PX = 256
+
+
+def avatar_path(customer_id: str) -> Path:
+    return AVATAR_DIR / f"{customer_id}.webp"
+
+
+def avatar_sig(customer_id: str) -> str:
+    return hmac.new(mail_secret(), f"avatar:{customer_id}".encode(), "sha256").hexdigest()[:20]
+
+
+def avatar_url(row: dict[str, Any]) -> str:
+    at = row.get("avatar_at") or 0
+    if not at:
+        return ""
+    return f"/api/avatar/{row['id']}/{avatar_sig(row['id'])}.webp?v={int(at)}"
+
+
+def remove_avatar(customer_id: str):
+    path = avatar_path(customer_id)
+    path.unlink(missing_ok=True)
+    try:
+        cloud_delete(path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[storage] foto do perfil não apagada: {exc}")
+
+
+@app.post("/api/me/avatar")
+async def upload_avatar(photo: UploadFile = File(...), customer: dict[str, Any] = Depends(require_customer)):
+    data = await photo.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Foto grande demais (máximo 5 MB).")
+    import io
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.width * im.height > 40_000_000:
+                raise HTTPException(400, "Foto grande demais.")
+            im = im.convert("RGB")
+            side = min(im.size)  # corta no centro, quadrada
+            left, top = (im.width - side) // 2, (im.height - side) // 2
+            im = im.crop((left, top, left + side, top + side)).resize((AVATAR_PX, AVATAR_PX), Image.Resampling.LANCZOS)
+            AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+            im.save(avatar_path(customer["id"]), "WEBP", quality=85)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "Não deu para ler essa imagem. Use JPG, PNG ou WEBP.")
+    try:
+        await run_in_threadpool(cloud_put, avatar_path(customer["id"]))
+    except cloud_storage.StorageError as exc:
+        print(f"[storage] foto do perfil: {exc}")
+        raise HTTPException(502, "Não foi possível guardar a foto agora. Tente de novo.")
+    with db() as con:
+        con.execute("UPDATE customers SET avatar_at=? WHERE id=?", (time.time(), customer["id"]))
+        row = con.execute("SELECT * FROM customers WHERE id=?", (customer["id"],)).fetchone()
+    return public_customer(dict(row))
+
+
+@app.delete("/api/me/avatar")
+def delete_avatar(customer: dict[str, Any] = Depends(require_customer)) -> dict[str, Any]:
+    remove_avatar(customer["id"])
+    with db() as con:
+        con.execute("UPDATE customers SET avatar_at=0 WHERE id=?", (customer["id"],))
+        row = con.execute("SELECT * FROM customers WHERE id=?", (customer["id"],)).fetchone()
+    return public_customer(dict(row))
+
+
+@app.get("/api/avatar/{customer_id}/{sig}.webp")
+def get_avatar(customer_id: str, sig: str):
+    if not re.fullmatch(r"[0-9a-f]{6,40}", customer_id) or not hmac.compare_digest(sig.encode(), avatar_sig(customer_id).encode()):
+        raise HTTPException(404, "Foto não encontrada.")
+    path = avatar_path(customer_id)
+    if not cloud_get(path):
+        raise HTTPException(404, "Foto não encontrada.")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=604800"})
+
+
+# ---------- Endereço pelo CEP ----------
+@app.get("/api/cep/{cep}")
+def lookup_cep(cep: str, request: Request, customer: dict[str, Any] = Depends(require_customer)) -> dict[str, Any]:
+    """Rua, bairro, cidade e UF do CEP (ViaCEP), pra o cliente não digitar."""
+    cep = only_digits(cep)
+    if len(cep) != 8:
+        raise HTTPException(400, "CEP inválido.")
+    check_rate_limit(f"cep:{customer['id']}", 30, 600, "Muitas consultas de CEP. Tente daqui a pouco.")
+    try:
+        with urllib.request.urlopen(f"https://viacep.com.br/ws/{cep}/json/", timeout=6) as r:
+            d = json.loads(r.read() or b"{}")
+    except Exception:
+        raise HTTPException(502, "Não foi possível consultar o CEP agora. Preencha à mão.")
+    if d.get("erro"):
+        raise HTTPException(404, "CEP não encontrado.")
+    return {"street": d.get("logradouro") or "", "district": d.get("bairro") or "",
+            "city": d.get("localidade") or "", "state": d.get("uf") or ""}
 
 
 @app.post("/api/me/password")
@@ -2323,6 +2508,7 @@ def delete_customer_account(customer: dict[str, Any], by: str = "cliente") -> in
         con.execute("UPDATE privacy_requests SET customer_id=NULL WHERE customer_id=?", (customer["id"],))
         con.execute("DELETE FROM customers WHERE id=?", (customer["id"],))
         con.execute("INSERT INTO account_deletions (created_at, deleted_by) VALUES(?,?)", (time.time(), by))
+    remove_avatar(customer["id"])
     for o in unpaid:
         remove_order_files(o)
     for item in cart:
@@ -4549,12 +4735,19 @@ SALE_LABELS = {"FINISHED_SHIRT": "Camisa pronta", "DTF_PLUS_SHIRT": "DTF + camis
                "PREMIUM_SUB": "Premium", "DIGITAL_ART": "Arte digital"}
 
 
+_MAIL_SECRET: bytes | None = None
+
+
 def mail_secret() -> bytes:
-    secret = get_setting("mail_secret")
-    if not secret:
-        secret = secrets.token_hex(32)
-        set_setting("mail_secret", secret)
-    return secret.encode()
+    """Chave das assinaturas (link de descadastro, link da foto). Fica no banco."""
+    global _MAIL_SECRET
+    if _MAIL_SECRET is None:
+        secret = get_setting("mail_secret")
+        if not secret:
+            secret = secrets.token_hex(32)
+            set_setting("mail_secret", secret)
+        _MAIL_SECRET = secret.encode()
+    return _MAIL_SECRET
 
 
 def cart_mail_token(customer_id: str) -> str:
@@ -4876,6 +5069,8 @@ PUBLIC_ROUTES = {
     ("POST", "/api/lgpd/requests"), ("POST", "/api/metrics/hit"),
     # Desligar o lembrete de carrinho pelo link do e-mail (conferido pelo token)
     ("GET", "/api/cart/reminders/off"),
+    # Foto do perfil: o link é assinado (só quem recebeu o link abre)
+    ("GET", "/api/avatar/{customer_id}/{sig}.webp"),
 }
 AUTH_DEPENDENCIES = {"require_admin", "require_admin_setup", "require_staff", "require_staff_login", "require_customer", "require_art_viewer", "require_buyer"}
 

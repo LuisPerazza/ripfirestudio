@@ -6,8 +6,8 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=94">
-  <link rel="stylesheet" href="/static/dark.css?v=31">
+  <link rel="stylesheet" href="/static/styles.css?v=96">
+  <link rel="stylesheet" href="/static/dark.css?v=33">
   <script src="/static/theme.js?v=1"></script>
 </head>
 <body class="is-home">
@@ -170,10 +170,10 @@
           <button type="button" class="rf-arts-btn" data-open-arts>Explorar artes</button>
         </div>
         <div class="dims-row">
-          <div><label for="gangWidthCm">Largura (cm)</label><input id="gangWidthCm" type="number" min="1" step="0.5" placeholder="Ex: 15"></div>
-          <div><label for="gangHeightCm">Altura (cm)</label><input id="gangHeightCm" type="number" min="1" step="0.5" placeholder="—" disabled></div>
+          <div><label for="gangWidthCm">Largura (cm)</label><input id="gangWidthCm" autocomplete="off" type="number" min="1" step="0.5" placeholder="Ex: 15"></div>
+          <div><label for="gangHeightCm">Altura (cm)</label><input id="gangHeightCm" autocomplete="off" type="number" min="1" step="0.5" placeholder="—" disabled></div>
         </div>
-        <label for="gangQty">Quantidade</label><input id="gangQty" type="number" min="1" value="1">
+        <label for="gangQty">Quantidade</label><input id="gangQty" autocomplete="off" type="number" min="1" value="1">
         <button id="gangAddBtn" class="primary full">Adicionar ao arquivo</button>
         <div id="gangAddStatus" role="status" aria-live="polite"></div>
       </section>
@@ -256,11 +256,13 @@
 
   <section id="profile" class="tab">
     <div class="profile-hero">
-      <div id="profileAvatar" class="profile-avatar"></div>
+      <button type="button" id="profileAvatar" class="profile-avatar" title="Trocar foto do perfil" aria-label="Trocar foto do perfil"></button>
       <div class="profile-who">
         <span id="profilePremiumChip" class="pchip premium" hidden>★ PREMIUM</span>
         <h1 id="profileName"></h1>
         <p id="profileEmail"></p>
+        <p id="profileExtra" class="profile-extra"></p>
+        <button type="button" id="profileEditBtn" class="profile-edit-btn">✎ Editar perfil</button>
       </div>
       <div id="profileStats" class="profile-stats"></div>
     </div>
@@ -287,14 +289,41 @@
         <section id="profilePremium" class="premium-card"></section>
         <section id="profileDataPanel" class="ppanel">
           <div class="ppanel-head"><h2>Meus dados</h2></div>
-          <label for="pfName">Nome completo</label><input id="pfName" autocomplete="name">
-          <label for="pfEmail">E-mail</label><input id="pfEmail" readonly>
-          <label for="pfPhone">WhatsApp</label><input id="pfPhone" inputmode="numeric" maxlength="18" autocomplete="tel">
-          <div class="dims-row">
-            <div><label for="pfCep">CEP</label><input id="pfCep" inputmode="numeric" maxlength="9"></div>
-            <div><label for="pfNumber">Número</label><input id="pfNumber"></div>
+          <input id="pfPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <div class="pf-photo">
+            <div id="pfPhotoPreview" class="pf-photo-preview"></div>
+            <div class="pf-photo-actions">
+              <button type="button" id="pfPhotoPick" class="btn-line">Trocar foto</button>
+              <button type="button" id="pfPhotoRemove" class="plink danger" hidden>Remover foto</button>
+              <small>JPG, PNG ou WEBP. A foto aparece só para você e para a loja.</small>
+            </div>
           </div>
-          <label for="pfDocument">CPF / CNPJ</label><input id="pfDocument" inputmode="numeric" maxlength="18">
+          <div id="pfPhotoStatus" role="status" aria-live="polite"></div>
+          <h3 class="pf-sec">Sobre você</h3>
+          <label for="pfName">Nome completo</label><input id="pfName" autocomplete="name" maxlength="120">
+          <label for="pfNick">Como prefere ser chamado <small>(opcional)</small></label><input id="pfNick" autocomplete="nickname" maxlength="40" placeholder="Ex.: Jeison">
+          <label for="pfInstagram">Instagram <small>(opcional)</small></label>
+          <div class="pf-prefix"><span>@</span><input id="pfInstagram" autocomplete="off" maxlength="31" placeholder="seuperfil" spellcheck="false" autocapitalize="off"></div>
+          <h3 class="pf-sec">Contato</h3>
+          <label for="pfEmail">E-mail <small>(é o seu login)</small></label><input id="pfEmail" readonly autocomplete="email">
+          <label for="pfPhone">WhatsApp</label><input id="pfPhone" type="tel" inputmode="numeric" maxlength="18" autocomplete="tel-national" placeholder="(00) 00000-0000">
+          <h3 class="pf-sec">Endereço <small>(para entrega)</small></h3>
+          <div class="dims-row">
+            <div><label for="pfCep">CEP</label><input id="pfCep" inputmode="numeric" maxlength="9" autocomplete="postal-code" placeholder="00000-000"></div>
+            <div><label for="pfNumber">Número</label><input id="pfNumber" autocomplete="off" maxlength="20" placeholder="Ex.: 123"></div>
+          </div>
+          <small id="pfCepStatus" class="pf-cep-status" role="status" aria-live="polite"></small>
+          <label for="pfStreet">Rua</label><input id="pfStreet" autocomplete="address-line1" maxlength="120">
+          <label for="pfComplement">Complemento <small>(opcional)</small></label><input id="pfComplement" autocomplete="address-line2" maxlength="80" placeholder="Apto, bloco, referência">
+          <label for="pfDistrict">Bairro</label><input id="pfDistrict" autocomplete="address-level3" maxlength="80">
+          <div class="dims-row pf-city">
+            <div><label for="pfCity">Cidade</label><input id="pfCity" autocomplete="address-level2" maxlength="80"></div>
+            <div><label for="pfState">UF</label><input id="pfState" autocomplete="address-level1" maxlength="2" placeholder="SC"></div>
+          </div>
+          <h3 class="pf-sec">Documento <small>(para nota fiscal, opcional)</small></h3>
+          <label for="pfDocument">CPF / CNPJ</label><input id="pfDocument" inputmode="numeric" maxlength="18" autocomplete="off" placeholder="000.000.000-00">
+          <h3 class="pf-sec">Avisos por e-mail</h3>
+          <label class="pf-check"><input type="checkbox" id="pfCartEmails"> Me avisar quando eu deixar itens no carrinho</label>
           <button type="button" id="pfSave" class="btn-grad full">Salvar alterações</button>
           <div id="pfStatus" role="status" aria-live="polite"></div>
           <button type="button" id="pfPasswordToggle" class="btn-line full">Trocar senha</button>
@@ -371,7 +400,7 @@
       <!-- Pedidos -->
       <section class="adm-pane" data-pane="orders" hidden>
         <div class="adm-toolbar">
-          <input id="ordersSearch" class="adm-search" type="search" placeholder="Buscar por número, cliente ou e-mail" aria-label="Buscar pedido">
+          <input id="ordersSearch" autocomplete="off" class="adm-search" type="search" placeholder="Buscar por número, cliente ou e-mail" aria-label="Buscar pedido">
           <div id="ordersFilters" class="adm-chips" role="group" aria-label="Filtrar por etapa"></div>
           <button type="button" id="admClearCanceled" class="adm-btn sm danger" hidden>Apagar todos os cancelados</button>
         </div>
@@ -393,7 +422,7 @@
       <!-- Clientes -->
       <section class="adm-pane" data-pane="customers" hidden>
         <div id="customersList">
-          <div class="adm-toolbar"><input id="customersSearch" class="adm-search" type="search" placeholder="Buscar por nome, e-mail ou telefone" aria-label="Buscar cliente">
+          <div class="adm-toolbar"><input id="customersSearch" autocomplete="off" class="adm-search" type="search" placeholder="Buscar por nome, e-mail ou telefone" aria-label="Buscar cliente">
             <span id="customersCount" class="adm-count"></span></div>
           <div id="customersTable" class="adm-table-wrap"></div>
         </div>
@@ -429,19 +458,19 @@
           <h3>Quanto custa produzir</h3>
           <p class="adm-note">Com esses valores o painel calcula o custo e o lucro de cada pedido pago.</p>
           <div class="adm-cost-grid">
-            <label><span>Impressão DTF por metro de rolo</span><div class="adm-money"><i>R$</i><input name="dtf_per_meter" type="number" min="0" step="0.01"></div><small>Filme, tinta e pó de 1 metro (rolo de <b id="costsRoll"></b> cm).</small></label>
+            <label><span>Impressão DTF por metro de rolo</span><div class="adm-money"><i>R$</i><input name="dtf_per_meter" autocomplete="off" type="number" min="0" step="0.01"></div><small>Filme, tinta e pó de 1 metro (rolo de <b id="costsRoll"></b> cm).</small></label>
           </div>
           <h3 style="margin-top:22px">Taxas do Mercado Pago</h3>
           <p class="adm-note">Recebimento na hora. O site sabe por qual meio cada cliente pagou e usa a taxa certa. Pedido marcado como pago à mão (pago por fora) fica sem taxa.</p>
           <div class="adm-cost-grid">
-            <label><span>Pix</span><div class="adm-money"><input name="fee_pix_pct" type="number" min="0" max="100" step="0.01"><i>%</i></div></label>
-            <label><span>Boleto (por boleto)</span><div class="adm-money"><i>R$</i><input name="fee_boleto_fixed" type="number" min="0" step="0.01"></div></label>
-            <label><span>Cartão e saldo Mercado Pago</span><div class="adm-money"><input name="fee_card_pct" type="number" min="0" max="100" step="0.01"><i>%</i></div></label>
+            <label><span>Pix</span><div class="adm-money"><input name="fee_pix_pct" autocomplete="off" type="number" min="0" max="100" step="0.01"><i>%</i></div></label>
+            <label><span>Boleto (por boleto)</span><div class="adm-money"><i>R$</i><input name="fee_boleto_fixed" autocomplete="off" type="number" min="0" step="0.01"></div></label>
+            <label><span>Cartão e saldo Mercado Pago</span><div class="adm-money"><input name="fee_card_pct" autocomplete="off" type="number" min="0" max="100" step="0.01"><i>%</i></div></label>
           </div>
           <h3 style="margin-top:22px">Preço de venda do DTF</h3>
           <p class="adm-note">Quanto o cliente paga no Somente DTF, por metro de chapa (o custo de cima é o que você gasta pra imprimir).</p>
           <div class="adm-cost-grid">
-            <label><span>Metro do DTF (cliente normal)</span><div class="adm-money"><i>R$</i><input name="dtf_price_per_m" type="number" min="0.01" step="0.01"></div><small id="dtfPremiumPrice"></small></label>
+            <label><span>Metro do DTF (cliente normal)</span><div class="adm-money"><i>R$</i><input name="dtf_price_per_m" autocomplete="off" type="number" min="0.01" step="0.01"></div><small id="dtfPremiumPrice"></small></label>
           </div>
           <h3 style="margin-top:22px">Preço de venda da camiseta pronta</h3>
           <p class="adm-note">Quanto o cliente paga por peça, já estampada. Muda na hora no site.</p>
@@ -466,7 +495,7 @@
             <div id="libTree" class="adm-lib-tree"></div>
             <form id="libCategoryForm" class="adm-lib-new">
               <label for="libCatName">Nova pasta</label>
-              <div class="adm-inline"><input id="libCatName" placeholder="Ex.: Academia" required>
+              <div class="adm-inline"><input id="libCatName" autocomplete="off" placeholder="Ex.: Academia" required>
                 <select id="libParent" aria-label="Lado"><option value="free">Grátis</option><option value="premium">Premium</option></select></div>
               <button class="primary full">Criar pasta</button>
             </form><div id="libCatStatus" role="status" aria-live="polite"></div>
@@ -504,10 +533,10 @@
               </div>
               <small class="adm-note">Arraste o quadrado pra posicionar a área de impressão, ou o cantinho pra mudar o tamanho.</small>
               <div class="adm-inline4">
-                <label><span>X (%)</span><input name="print_x" id="mockupX" type="number" min="0" max="100" value="30" step="0.5"></label>
-                <label><span>Y (%)</span><input name="print_y" id="mockupY" type="number" min="0" max="100" value="28" step="0.5"></label>
-                <label><span>Largura (%)</span><input name="print_w" id="mockupW" type="number" min="1" max="100" value="40" step="0.5"></label>
-                <label><span>Altura (%)</span><input name="print_h" id="mockupH" type="number" min="1" max="100" value="45" step="0.5"></label>
+                <label><span>X (%)</span><input name="print_x" id="mockupX" autocomplete="off" type="number" min="0" max="100" value="30" step="0.5"></label>
+                <label><span>Y (%)</span><input name="print_y" id="mockupY" autocomplete="off" type="number" min="0" max="100" value="28" step="0.5"></label>
+                <label><span>Largura (%)</span><input name="print_w" id="mockupW" autocomplete="off" type="number" min="1" max="100" value="40" step="0.5"></label>
+                <label><span>Altura (%)</span><input name="print_h" id="mockupH" autocomplete="off" type="number" min="1" max="100" value="45" step="0.5"></label>
               </div>
               <button class="primary">Salvar foto</button>
             </form><div id="adminMockupStatus" role="status" aria-live="polite"></div>
@@ -637,10 +666,10 @@
           <label class="sr-only" for="regPassword">Senha (mínimo 8 caracteres)</label><input id="regPassword" placeholder="Senha (mín. 8 caracteres)" type="password" autocomplete="new-password" data-personal="#regName,#regEmail">
           <label class="sr-only" for="regPhone">Telefone ou WhatsApp (opcional)</label><input id="regPhone" placeholder="Telefone / WhatsApp (opcional)" autocomplete="tel" inputmode="numeric" maxlength="18">
           <div class="dims-row">
-            <label class="sr-only" for="regCep">CEP (opcional)</label><input id="regCep" placeholder="CEP (opcional)">
-            <label class="sr-only" for="regNumber">Número do endereço (opcional)</label><input id="regNumber" placeholder="Número (opcional)">
+            <label class="sr-only" for="regCep">CEP (opcional)</label><input id="regCep" autocomplete="postal-code" placeholder="CEP (opcional)">
+            <label class="sr-only" for="regNumber">Número do endereço (opcional)</label><input id="regNumber" autocomplete="off" placeholder="Número (opcional)">
           </div>
-          <label class="sr-only" for="regDocument">CPF ou CNPJ (opcional)</label><input id="regDocument" placeholder="CPF ou CNPJ (opcional)" inputmode="numeric" maxlength="18">
+          <label class="sr-only" for="regDocument">CPF ou CNPJ (opcional)</label><input id="regDocument" autocomplete="off" placeholder="CPF ou CNPJ (opcional)" inputmode="numeric" maxlength="18">
           <button type="button" id="registerSubmitBtn" class="primary full">Criar conta</button>
         </div>
       </div>
@@ -677,15 +706,15 @@
   <form id="custEditForm" class="modal-card auth-card adm-staff-edit">
     <button type="button" id="custEditClose" class="close" aria-label="Fechar">×</button>
     <h2 id="custEditTitle">Editar cliente</h2>
-    <label><span class="adm-label">Nome completo</span><input id="custEditName" required></label>
+    <label><span class="adm-label">Nome completo</span><input id="custEditName" autocomplete="off" required></label>
     <label><span class="adm-label">E-mail (é o login)</span><input id="custEditEmail" type="email" required autocomplete="off"></label>
     <p id="custEditGoogle" class="adm-note" hidden>Conta ligada ao Google: o "Entrar com Google" continua funcionando mesmo trocando o e-mail.</p>
-    <label><span class="adm-label">WhatsApp</span><input id="custEditPhone" inputmode="numeric" maxlength="18"></label>
+    <label><span class="adm-label">WhatsApp</span><input id="custEditPhone" autocomplete="off" inputmode="numeric" maxlength="18"></label>
     <div class="adm-edit-row">
-      <label><span class="adm-label">CEP</span><input id="custEditCep" inputmode="numeric" maxlength="9"></label>
-      <label><span class="adm-label">Número</span><input id="custEditNumber" maxlength="20"></label>
+      <label><span class="adm-label">CEP</span><input id="custEditCep" autocomplete="off" inputmode="numeric" maxlength="9"></label>
+      <label><span class="adm-label">Número</span><input id="custEditNumber" autocomplete="off" maxlength="20"></label>
     </div>
-    <label><span class="adm-label">CPF/CNPJ</span><input id="custEditDoc" inputmode="numeric" maxlength="18"></label>
+    <label><span class="adm-label">CPF/CNPJ</span><input id="custEditDoc" autocomplete="off" inputmode="numeric" maxlength="18"></label>
     <label class="check adm-internal-check"><input type="checkbox" id="custEditInternal"> <span><b>Conta interna</b> · pedidos aprovados na hora, sem cobrança, e enviados para a produção. Ficam fora da receita do Painel, mas contam no painel do cliente (metros, camisas, artes).</span></label>
     <button class="primary full">Salvar</button>
     <div id="custEditStatus" role="status" aria-live="polite"></div>
@@ -697,7 +726,7 @@
     <button type="button" id="cancelClose" class="close" aria-label="Fechar">×</button>
     <h2 id="cancelTitle">Cancelar pedido</h2>
     <p id="cancelInfo" class="adm-note"></p>
-    <label><span class="adm-label">Motivo (fica no pedido)</span><input id="cancelReason" maxlength="300" placeholder="ex.: cliente desistiu, arte com problema"></label>
+    <label><span class="adm-label">Motivo (fica no pedido)</span><input id="cancelReason" autocomplete="off" maxlength="300" placeholder="ex.: cliente desistiu, arte com problema"></label>
     <label id="cancelRefundWrap" class="check" hidden><input type="checkbox" id="cancelRefund"> Devolver o valor ao cliente pelo Mercado Pago (estorno total)</label>
     <p id="cancelNoMp" class="adm-note" hidden>Este pagamento não foi pelo Mercado Pago do site: se precisar devolver, faça por fora.</p>
     <p id="cancelPremium" class="adm-note" hidden>Os dias de premium deste pedido saem da conta do cliente.</p>
@@ -711,7 +740,7 @@
     <button class="close" value="cancel" aria-label="Fechar">×</button>
     <h2>Link de nova senha</h2>
     <p class="auth-hint" id="resetLinkHint"></p>
-    <label class="sr-only" for="resetLinkText">Link</label><input id="resetLinkText" readonly>
+    <label class="sr-only" for="resetLinkText">Link</label><input id="resetLinkText" autocomplete="off" readonly>
     <div class="reset-link-actions">
       <button type="button" id="resetLinkCopy" class="btn-line">Copiar link</button>
       <a id="resetLinkWa" class="primary" target="_blank" rel="noopener">Enviar no WhatsApp</a>
@@ -732,7 +761,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=107"></script>
+<script src="/static/app.js?v=108"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

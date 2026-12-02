@@ -76,8 +76,8 @@ function renderNavAccount(){
   const cust=!!currentCustomer, staff=!cust&&!!adminKey, logged=cust||staff;
   const name=cust?((currentCustomer.full_name||'').trim().split(/\s+/)[0]||'Minha conta'):staff?(adminUser||'Equipe'):'Entrar';
   $('#navAvatar').hidden=!logged;
-  $('#navAvatar').textContent=cust?customerInitial():staff?String(adminUser||'?').charAt(0).toUpperCase():'';
-  $('#navAccountLabel').textContent=name;
+  setAvatar($('#navAvatar'),cust?currentCustomer.avatar_url:'',cust?customerInitial():staff?String(adminUser||'?').charAt(0).toUpperCase():'');
+  $('#navAccountLabel').textContent=cust?(customerFirstName()||'Minha conta'):name;
   $('#navAccount').classList.toggle('logged',logged);
   $('#navAccount').classList.toggle('staff',staff);
   $('#navAccount').title=staff?'Painel da equipe':cust?'Minha conta':'';
@@ -95,7 +95,15 @@ function renderAccountBoxes(){
   renderLibrary(); // selos e botões mudam com a conta
   refreshCartCount();
 }
-const customerInitial=()=>(currentCustomer?.full_name||currentCustomer?.email||'?').trim().charAt(0).toUpperCase();
+const customerInitial=()=>(currentCustomer?.nickname||currentCustomer?.full_name||currentCustomer?.email||'?').trim().charAt(0).toUpperCase();
+// Como o cliente quer ser chamado; sem apelido, o primeiro nome.
+const customerFirstName=()=>(currentCustomer?.nickname||'').trim()||((currentCustomer?.full_name||'').trim().split(/\s+/)[0]||'');
+// Bolinha do perfil: a foto, ou a inicial quando não tem foto.
+function setAvatar(el,url,initial){
+  if(!el) return;
+  el.classList.toggle('has-photo',!!url);
+  el.innerHTML=url?`<img src="${esc(url)}" alt="">`:esc(initial||'');
+}
 /* ============ Contagem anônima de páginas ============ */
 // Só "dia, página, +1" no servidor: sem cookie, sem IP gravado, sem
 // identificador. Não depende de consentimento e conta todo mundo (o GA só
@@ -419,6 +427,8 @@ async function submitRegister(){
     document:$('#regDocument').value.trim()
   };
   if(!payload.full_name||!payload.email||!payload.password) return stat('#authStatus','Preencha nome, e-mail e senha.',false);
+  const bad=profileFieldProblem(payload);
+  if(bad) return stat('#authStatus',bad,false);
   registerBusy=true;
   stat('#authStatus','Criando sua conta...',true);
   try{
@@ -439,7 +449,20 @@ function logoutCustomer(){
 }
 
 async function fetchConfigWithRetry(tries=20){for(let i=0;;i++){try{const r=await fetch('/api/config',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json().catch(()=>({}))}catch(e){if(i>=tries-1)throw e;await new Promise(res=>setTimeout(res,500))}}}
+/* Preenchimento automático: campo sem dado pessoal (medidas, quantidades,
+   buscas, campos do Admin) não recebe sugestão do navegador. Antes o Chrome
+   chutava e enchia esses campos com e-mail, nome ou CEP. Os campos de dados
+   pessoais já dizem no HTML o que são (name, email, tel, postal-code...). */
+function guardAutofill(root=document){
+  const skip=/^(checkbox|radio|file|range|color|hidden|button|submit|reset|image)$/i;
+  root.querySelectorAll?.('input:not([autocomplete]),textarea:not([autocomplete])').forEach(el=>{
+    if(!skip.test(el.type||'')) el.setAttribute('autocomplete','off');
+  });
+}
 async function init(){
+  guardAutofill();
+  new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{ if(n.nodeType===1){ if(n.matches?.('input,textarea')) guardAutofill(n.parentNode); else guardAutofill(n); } })))
+    .observe(document.body,{childList:true,subtree:true});
   CONFIG=await fetchConfigWithRetry();
   initConsent();          // depende do CONFIG: o aviso lista só o que está configurado
   countPage('home');
@@ -495,6 +518,13 @@ function bind(){
   $('#logoutBtnShirt').onclick=logoutCustomer;$('#logoutBtnGang').onclick=logoutCustomer;
   $$('#profile [data-pview]').forEach(b=>b.onclick=()=>{profileView=b.dataset.pview;renderProfile()});
   $('#pfSave').onclick=saveProfile;$('#pfPasswordSave').onclick=savePassword;
+  $('#profileAvatar').onclick=$('#pfPhotoPick').onclick=()=>$('#pfPhotoInput').click();
+  $('#pfPhotoInput').onchange=e=>uploadProfilePhoto(e.target.files[0]);
+  $('#pfPhotoRemove').onclick=removeProfilePhoto;
+  $('#profileEditBtn').onclick=()=>{profileView='data';renderProfile();$('#profileDataPanel').scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>$('#pfName').focus({preventScroll:true}),400)};
+  $('#pfCep').addEventListener('input',()=>{ if($('#pfCep').value.replace(/\D/g,'').length===8) lookupCep(); });
+  $('#pfState').addEventListener('input',e=>{e.target.value=e.target.value.replace(/[^a-z]/gi,'').toUpperCase().slice(0,2)});
+  $('#pfInstagram').addEventListener('input',e=>{e.target.value=e.target.value.replace(/^@+/,'').replace(/\s/g,'')});
   $('#pfPasswordToggle').onclick=()=>{$('#pfPasswordForm').hidden=!$('#pfPasswordForm').hidden};
   $('#pfLogout').onclick=logoutCustomer;
   $('#pfExport').onclick=exportMyData;
@@ -505,6 +535,7 @@ function bind(){
   $('#backupNow').onclick=backupNow;
   bindMaskedInput($('#pfPhone'),formatPhoneBR);bindMaskedInput($('#pfDocument'),formatCpfCnpj);
   $('#pfCep').addEventListener('input',e=>{e.target.value=formatCep(e.target.value)});
+  $('#regCep').addEventListener('input',e=>{e.target.value=formatCep(e.target.value)});
   $$('.auth-tab').forEach(b=>b.onclick=()=>switchAuthTab(b.dataset.authtab));
   $('#loginSubmitBtn').onclick=submitLogin;$('#registerSubmitBtn').onclick=submitRegister;
   bindMaskedInput($('#regPhone'),formatPhoneBR);bindMaskedInput($('#regDocument'),formatCpfCnpj);
@@ -2015,9 +2046,13 @@ async function loadProfile(){
 function renderProfile(){
   if(!currentCustomer) return;
   const c=currentCustomer, d=profileData||{orders:[],downloads:[]}, created=new Date((c.created_at||Date.now()/1000)*1000);
-  $('#profileAvatar').textContent=customerInitial();
-  $('#profileName').textContent=c.full_name||'Minha conta';
+  setAvatar($('#profileAvatar'),c.avatar_url,customerInitial());
+  $('#profileName').textContent=c.nickname?`Olá, ${c.nickname}!`:(c.full_name||'Minha conta');
   $('#profileEmail').textContent=`${c.email} · cliente desde ${MONTHS[created.getMonth()]}/${created.getFullYear()}`;
+  const where=[c.city,c.state].filter(Boolean).join(' - ');
+  $('#profileExtra').innerHTML=[c.instagram?`<a href="https://instagram.com/${encodeURIComponent(c.instagram)}" target="_blank" rel="noopener">@${esc(c.instagram)}</a>`:'',where?`📍 ${esc(where)}`:'']
+    .filter(Boolean).join(' · ');
+  $('#profileExtra').hidden=!c.instagram&&!where;
   $('#profilePremiumChip').hidden=!hasPremium();
   $('#profileStats').innerHTML=[[profileData?d.orders.length:'–','pedidos'],[profileData?d.downloads.length:'–','artes baixadas'],[premiumDaysLeft(),'dias de premium']]
     .map(([n,l])=>`<div class="pstat"><b>${n}</b><span>${l}</span></div>`).join('');
@@ -2179,12 +2214,24 @@ function fillProfileForm(){
   $('#pfName').value=c.full_name||''; $('#pfEmail').value=c.email||'';
   $('#pfPhone').value=c.phone?formatPhoneBR(c.phone):''; $('#pfCep').value=formatCep(c.cep);
   $('#pfNumber').value=c.address_number||''; $('#pfDocument').value=c.document?formatCpfCnpj(c.document):'';
+  $('#pfNick').value=c.nickname||''; $('#pfInstagram').value=c.instagram||'';
+  $('#pfStreet').value=c.street||''; $('#pfComplement').value=c.complement||''; $('#pfDistrict').value=c.district||'';
+  $('#pfCity').value=c.city||''; $('#pfState').value=c.state||'';
+  $('#pfCartEmails').checked=c.cart_emails!==false;
+  setAvatar($('#pfPhotoPreview'),c.avatar_url,customerInitial());
+  $('#pfPhotoRemove').hidden=!c.avatar_url;
+  $('#pfPhotoPick').textContent=c.avatar_url?'Trocar foto':'Colocar foto';
   $('#pfCurrentWrap').hidden=!c.has_password;
   $('#pfDeletePassWrap').hidden=!c.has_password; // conta só do Google: confirma digitando EXCLUIR
   $('#pfPasswordToggle').textContent=c.has_password?'Trocar senha':'Criar senha';
 }
 async function saveProfile(){
-  const payload={full_name:$('#pfName').value.trim(),phone:$('#pfPhone').value.trim(),cep:$('#pfCep').value.trim(),address_number:$('#pfNumber').value.trim(),document:$('#pfDocument').value.trim()};
+  const v=id=>$(id).value.trim();
+  const payload={full_name:v('#pfName'),phone:v('#pfPhone'),cep:v('#pfCep'),address_number:v('#pfNumber'),document:v('#pfDocument'),
+    nickname:v('#pfNick'),instagram:v('#pfInstagram').replace(/^@+/,''),street:v('#pfStreet'),complement:v('#pfComplement'),
+    district:v('#pfDistrict'),city:v('#pfCity'),state:v('#pfState').toUpperCase(),cart_emails:$('#pfCartEmails').checked};
+  const bad=profileFieldProblem(payload);
+  if(bad) return stat('#pfStatus',bad,false);
   const btn=$('#pfSave'); btn.disabled=true;
   try{
     const r=await fetch('/api/me',{method:'PATCH',headers:{...customerHeaders(),'Content-Type':'application/json'},body:JSON.stringify(payload)}), d=await r.json().catch(()=>({}));
@@ -2193,6 +2240,78 @@ async function saveProfile(){
     stat('#pfStatus','Dados salvos!',true);
   }catch(e){ stat('#pfStatus',e.message,false); }
   finally{ btn.disabled=false; }
+}
+/* Confere antes de mandar: o preenchimento automático do navegador às vezes
+   coloca e-mail no nome, telefone no CPF etc. O servidor confere de novo. */
+function profileFieldProblem(p){
+  const digits=s=>String(s||'').replace(/\D/g,'');
+  if(!p.full_name) return 'Informe o nome completo.';
+  if(/@/.test(p.full_name)||!/\p{L}/u.test(p.full_name)) return 'Nome inválido: confira o campo Nome completo.';
+  if(p.nickname&&(/@/.test(p.nickname)||/^\d+$/.test(p.nickname))) return 'Confira o campo "Como prefere ser chamado".';
+  const ph=digits(p.phone); if(ph&&(ph.length<10||ph.length>13)) return 'WhatsApp inválido: use DDD + número.';
+  if(p.cep&&digits(p.cep).length!==8) return 'CEP inválido, use 00000-000.';
+  if(p.address_number&&!/^[0-9A-Za-z\- /]{1,20}$/.test(p.address_number)) return 'Número do endereço inválido (ex.: 123, 45A ou S/N).';
+  if(p.instagram&&!/^[A-Za-z0-9._]{1,30}$/.test(p.instagram.replace(/^.*instagram\.com\//i,'').replace(/\/$/,''))) return 'Instagram inválido: só o @ (letras, números, ponto e _).';
+  if(p.state&&!/^[A-Z]{2}$/.test(p.state)) return 'UF inválida (ex.: SC).';
+  const doc=digits(p.document); if(doc&&!validCpfCnpj(doc)) return 'CPF/CNPJ inválido: confira os números.';
+  return '';
+}
+function validCpfCnpj(d){
+  if(new Set(d).size<2) return false;
+  if(d.length===11){
+    for(const n of [9,10]){ let s=0; for(let i=0;i<n;i++) s+=+d[i]*(n+1-i); if((s*10%11)%10!==+d[n]) return false; }
+    return true;
+  }
+  if(d.length===14){
+    for(const [n,w] of [[12,[5,4,3,2,9,8,7,6,5,4,3,2]],[13,[6,5,4,3,2,9,8,7,6,5,4,3,2]]]){
+      let s=0; for(let i=0;i<n;i++) s+=+d[i]*w[i]; const r=s%11<2?0:11-s%11; if(r!==+d[n]) return false;
+    }
+    return true;
+  }
+  return false;
+}
+// CEP completo: busca rua, bairro, cidade e UF (o cliente só confere).
+let cepAsked='';
+async function lookupCep(){
+  const cep=$('#pfCep').value.replace(/\D/g,'');
+  if(cep.length!==8||cep===cepAsked) return;
+  cepAsked=cep; stat('#pfCepStatus','Buscando endereço...',true);
+  try{
+    const r=await fetch(`/api/cep/${cep}`,{headers:customerHeaders()}), d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.detail||'CEP não encontrado.');
+    for(const [k,id] of [['street','#pfStreet'],['district','#pfDistrict'],['city','#pfCity'],['state','#pfState']]) if(d[k]) $(id).value=d[k];
+    stat('#pfCepStatus','Endereço encontrado. Confira e coloque o número.',true);
+    $('#pfNumber').focus();
+  }catch(e){ stat('#pfCepStatus',e.message,false); }
+}
+// Foto: corta quadrada e reduz no navegador (envio leve), o servidor confere.
+async function uploadProfilePhoto(file){
+  if(!file) return;
+  if(!/^image\/(png|jpeg|webp)$/.test(file.type)) return stat('#pfPhotoStatus','Use uma foto JPG, PNG ou WEBP.',false);
+  stat('#pfPhotoStatus','Enviando foto...',true);
+  try{
+    const bmp=await createImageBitmap(file), side=Math.min(bmp.width,bmp.height), out=Math.min(512,side);
+    const cv=document.createElement('canvas'); cv.width=cv.height=out;
+    const cx=cv.getContext('2d'); cx.imageSmoothingQuality='high';
+    cx.drawImage(bmp,(bmp.width-side)/2,(bmp.height-side)/2,side,side,0,0,out,out); bmp.close&&bmp.close();
+    const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.9));
+    const fd=new FormData(); fd.append('photo',blob,'foto.jpg');
+    const r=await fetch('/api/me/avatar',{method:'POST',headers:customerHeaders(),body:fd}), d=await r.json().catch(()=>({}));
+    if(r.status===401){ logoutCustomer(); return openAuthModal(); }
+    if(!r.ok) throw new Error(d.detail||'Não foi possível enviar a foto.');
+    currentCustomer={...currentCustomer,...d}; saveCustomerToStorage(); renderAccountBoxes(); renderProfile(); fillProfileForm();
+    stat('#pfPhotoStatus','Foto atualizada!',true);
+  }catch(e){ stat('#pfPhotoStatus',e.message||'Não foi possível ler essa imagem.',false); }
+  finally{ $('#pfPhotoInput').value=''; }
+}
+async function removeProfilePhoto(){
+  if(!confirm('Remover a foto do perfil?')) return;
+  try{
+    const r=await fetch('/api/me/avatar',{method:'DELETE',headers:customerHeaders()}), d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.detail||'Não foi possível remover.');
+    currentCustomer={...currentCustomer,...d}; saveCustomerToStorage(); renderAccountBoxes(); renderProfile(); fillProfileForm();
+    stat('#pfPhotoStatus','Foto removida.',true);
+  }catch(e){ stat('#pfPhotoStatus',e.message,false); }
 }
 async function savePassword(){
   const current=$('#pfCurrent').value, next=$('#pfNew').value;
