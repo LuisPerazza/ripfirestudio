@@ -904,3 +904,6 @@ html[data-theme="dark"] .gang-drop-clear:hover{background:#2c1817}
 .gang-usage.good b{color:#27ae60}
 .gang-usage.ok b{color:#e67e22}
 .gang-usage.low b{color:#d63031}
+
+/* Pedido com as artes já apagadas do servidor (ficam no Google Drive) */
+.adm-files-gone{display:inline-block;font-size:12px;color:var(--muted);padding:6px 10px;border:1px dashed rgba(127,127,127,.4);border-radius:8px;white-space:nowrap}

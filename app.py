@@ -351,6 +351,9 @@ def init_db():
         if "paid_at" not in cols:
             # Quando o pagamento foi aprovado (0 = pedido de antes desse registro ou não pago).
             con.execute("ALTER TABLE orders ADD COLUMN paid_at REAL NOT NULL DEFAULT 0")
+        if "files_purged_at" not in cols:
+            # Quando as artes grandes saíram do Storage (0 = ainda estão lá).
+            con.execute("ALTER TABLE orders ADD COLUMN files_purged_at REAL NOT NULL DEFAULT 0")
         if "customer_hidden" not in cols:
             # O cliente apagou do histórico dele um pedido cancelado que teve pagamento
             # (a loja continua vendo; o não pago some de vez).
@@ -3564,7 +3567,7 @@ def list_orders(staff: dict[str, Any] = Depends(require_staff)) -> list[dict[str
             """SELECT id,order_number,created_at,customer_name,customer_email,customer_whatsapp,
                       sale_type,status,payment_status,total,folder_path,production_drop_path,
                       data_json,stage,stage_at,stage_by,payment_ref,payment_method,wa_notified_at,wa_notified_by,
-                      cancel_by,cancel_at,cancel_reason,cart_id,paid_at
+                      cancel_by,cancel_at,cancel_reason,cart_id,paid_at,files_purged_at
                FROM orders ORDER BY created_at DESC, order_number"""
         ).fetchall()
 
@@ -4263,6 +4266,9 @@ def download_order_files(order_id: str, staff: dict[str, Any] = Depends(require_
         files.append(report)
     if not sees_money(staff):  # pedido.json e LEIA-ME levam o valor
         files = [p for p in files if p.name not in MONEY_FILES]
+    if row.get("files_purged_at") and not any(p.name.startswith(PURGE_PREFIXES) for p in files):
+        raise HTTPException(410, "As artes deste pedido foram apagadas do servidor 24 h depois do pedido. "
+                                 "Estão na pasta PEDIDOS do Google Drive.")
     if not files:
         raise HTTPException(404, "Os arquivos deste pedido não estão mais no servidor.")
     tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
@@ -4617,19 +4623,72 @@ def cart_reminder_pass() -> int:
     return sent
 
 
+# ---------- Limpeza das artes de pedidos já produzidos ----------
+# 24 h depois do pedido, as artes grandes (chapa, artes de produção e originais)
+# saem do Storage: a cópia que vale é a da pasta PEDIDOS no Google Drive. Só
+# depois que o PC da impressão pegou o pedido (a etapa saiu de "Pago"); com o PC
+# desligado no fim de semana, espera ele ligar. Ficam o pedido.json, as fotos de
+# posição e o LEIA-ME (pequenos), e o registro do pedido no site.
+PURGE_AFTER_HOURS = 24
+PURGE_SALE_TYPES = ("DTF_ONLY", "FINISHED_SHIRT", "DTF_PLUS_SHIRT")  # arte digital o cliente baixa depois
+PURGE_PREFIXES = ("ARTE_PRODUCAO", "ORIGINAL_")
+
+
+def purge_order_files(row: dict[str, Any]) -> int:
+    """Apaga as artes grandes de um pedido (disco e Storage). Devolve quantos arquivos."""
+    folder = Path(row["folder_path"] or "")
+    gone = 0
+    if folder.is_dir():
+        for p in folder.iterdir():
+            if p.is_file() and p.name.startswith(PURGE_PREFIXES):
+                p.unlink(missing_ok=True)
+                gone += 1
+    if STORE and row["folder_path"]:
+        keys = [f["key"] for f in STORE.list_files(folder) if f["name"].startswith(PURGE_PREFIXES)]
+        if keys:
+            STORE.delete_keys(keys)
+        gone = max(gone, len(keys))
+    with db() as con:
+        con.execute("UPDATE orders SET files_purged_at=? WHERE id=?", (time.time(), row["id"]))
+    return gone
+
+
+def purge_old_order_files() -> int:
+    limit = time.time() - PURGE_AFTER_HOURS * 3600
+    marks = ",".join("?" * len(PURGE_SALE_TYPES))
+    with db() as con:
+        rows = con.execute(
+            f"""SELECT id, order_number, folder_path FROM orders
+                WHERE payment_status='PAID' AND files_purged_at=0 AND created_at < ?
+                  AND COALESCE(stage,'PAGO') != 'PAGO' AND sale_type IN ({marks})""",
+            (limit, *PURGE_SALE_TYPES),
+        ).fetchall()
+    done = 0
+    for r in rows:
+        try:
+            n = purge_order_files(dict(r))
+            done += 1
+            print(f"[limpeza] {r['order_number']}: {n} arquivo(s) apagado(s) do Storage")
+        except Exception as exc:  # noqa: BLE001 - um pedido com problema não para os outros
+            print(f"[limpeza] {r['order_number']} falhou: {exc}")
+    return done
+
+
 def cart_reminder_loop():
     time.sleep(120)  # deixa o servidor subir
     while True:
-        try:
-            cart_reminder_pass()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[carrinho] lembrete falhou: {exc}")
+        for name, job in (("carrinho", cart_reminder_pass), ("limpeza", purge_old_order_files)):
+            try:
+                job()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[{name}] falhou: {exc}")
         time.sleep(1800)
 
 
 @app.on_event("startup")
 def start_cart_reminders():
-    # Roda no Render (uvicorn app:app) e no PC; sem provedor de e-mail não faz nada.
+    # Roda no Render (uvicorn app:app) e no PC: lembrete de carrinho (só com
+    # e-mail configurado) e limpeza das artes de pedidos já produzidos.
     threading.Thread(target=cart_reminder_loop, daemon=True).start()
 
 

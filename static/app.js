@@ -2619,7 +2619,7 @@ function renderOrders(){
         <td class="adm-actions">${waCell(o)}${placementSides(o).length?`<button type="button" class="adm-btn sm adm-pos-btn" data-place="${o.id}" title="Onde o cliente posicionou o DTF na camisa">Ver posição</button>`:''}${adminRole==='admin'&&o.payment_status!=='PAID'&&o.status!=='CANCELADO'?`<button type="button" class="adm-btn sm" data-pay="${o.id}" data-num="${esc(o.order_number)}" title="Pagamento recebido fora do site">Marcar pago</button>`:''}
           ${adminRole==='admin'&&o.status!=='CANCELADO'?`<button type="button" class="adm-btn sm danger" data-cancel="${o.id}">Cancelar</button>`:''}
           ${adminRole==='admin'&&o.status==='CANCELADO'?`<button type="button" class="adm-btn sm danger" data-forget="${o.id}">Apagar</button>`:''}
-          ${o.sale_type!=='PREMIUM_SUB'?`<button type="button" class="adm-btn sm ghost" data-files="${o.id}" data-name="${esc(o.order_number)}" title="Artes e dados do pedido num .zip">Baixar ZIP</button>`:''}</td>
+          ${o.sale_type==='PREMIUM_SUB'?'':o.files_purged_at?`<span class="adm-files-gone" title="As artes saíram do servidor 24 h depois do pedido. Estão na pasta PEDIDOS do Google Drive.">Artes no Drive</span>`:`<button type="button" class="adm-btn sm ghost" data-files="${o.id}" data-name="${esc(o.order_number)}" title="Artes e dados do pedido num .zip">Baixar ZIP</button>`}</td>
       </tr>`;}).join('')}</tbody></table>`
     :`<p class="adm-empty">${ADM.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda.'}</p>`;
   $$('#ordersTable [data-stage]').forEach(sel=>sel.onchange=async()=>{

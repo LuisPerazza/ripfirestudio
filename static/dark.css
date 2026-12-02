@@ -494,6 +494,7 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) .gang-usage.good b{color:#27ae60}
 :where(html[data-theme="dark"]) .gang-usage.ok b{color:#e67e22}
 :where(html[data-theme="dark"]) .gang-usage.low b{color:#d63031}
+:where(html[data-theme="dark"]) .adm-files-gone{color:var(--muted);border:1px dashed rgba(127,127,127,.4)}
 /* Ajustes à mão do tema escuro (o gerador cola isto no fim do dark.css). */
 /* Biblioteca: no escuro os botões de baixar/aplicar ficam brancos, como sempre foram. */
 html[data-theme="dark"] .lib-apply,html[data-theme="dark"] .lib-dl{background:#fff;color:#111}
