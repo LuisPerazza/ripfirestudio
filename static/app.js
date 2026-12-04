@@ -3550,7 +3550,7 @@ function packPieces(list,W,gap,rotate){
       }
     }
     if(!best) return null;
-    placed.push({...p,xCm:best.x+gap,yCm:best.y+gap,wCm:best.w-gap,hCm:best.h-gap,angle:best.angle});
+    placed.push({...p,xCm:best.x+gap,yCm:best.y+gap,wCm:best.w-gap,hCm:best.h-gap,angle:((p.baseAngle||0)+best.angle)%180});
     // Corta os espaços livres que a peça ocupou (MaxRects).
     const r=best, next=[];
     for(const f of free){
@@ -3574,17 +3574,28 @@ function packShelves(pieces,width,gap){
     if(w>width-2*gap && h<=width-2*gap){ [w,h]=[h,w]; angle=90; }
     if(x+w > width-gap+1e-6){ y+=shelfH+gap; x=gap; shelfH=0; }
     w=Math.min(w,width-2*gap);
-    const out={...p, xCm:x, yCm:y, wCm:w, hCm:h, angle};
+    const out={...p, xCm:x, yCm:y, wCm:w, hCm:h, angle:((p.baseAngle||0)+angle)%180};
     x+=w+gap; shelfH=Math.max(shelfH,h);
     return out;
   });
 }
+/* Cada arte pode ir toda em pé ou toda deitada. Escolher peça por peça
+   ("a que fica mais embaixo agora") às vezes deita todas e empilha numa coluna
+   só, sobrando a lateral vazia: 34x27 deitada uma embaixo da outra, quando em
+   pé (27 de largura) cabem duas lado a lado. Por isso o Automático testa as
+   combinações de cada arte em pé/deitada (até 5 artes diferentes = 32
+   combinações), além do encaixe peça por peça, e fica com a chapa mais curta. */
+function gangPiecesFor(mask){
+  const out=[];
+  gangItems.forEach((it,i)=>{
+    const r=(mask>>i)&1;
+    for(let k=0;k<it.qty;k++) out.push({itemId:it.id,img:it.img,wCm:r?it.hCm:it.wCm,hCm:r?it.wCm:it.hCm,baseAngle:r?90:0,flipX:false,flipY:false});
+  });
+  return out;
+}
 function packGangSheet(rotate=true){
   const width=sheetWidthCm(), gap=0.6;
-  const pieces=[];
-  gangItems.forEach(it=>{
-    for(let i=0;i<it.qty;i++) pieces.push({itemId:it.id,img:it.img,wCm:it.wCm,hCm:it.hCm,flipX:false,flipY:false});
-  });
+  const pieces=gangPiecesFor(0);
   const bottom=pl=>pl.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0);
   let best=packShelves(pieces,width,gap);
   if(pieces.length<=250){
@@ -3594,10 +3605,18 @@ function packGangSheet(rotate=true){
       (a,b)=>Math.max(b.wCm,b.hCm)-Math.max(a.wCm,a.hCm),
       (a,b)=>b.wCm-a.wCm||b.hCm-a.hCm,
     ];
-    // Girar nem sempre ganha: o Automático testa com e sem girar e fica com o melhor.
-    for(const rot of rotate?[true,false]:[false]) for(const o of orders){
-      const pl=packPieces([...pieces].sort(o),width,gap,rot);
-      if(pl&&bottom(pl)<bottom(best)-1e-6) best=pl;
+    const n=gangItems.length, all=(1<<Math.min(n,30))-1;
+    // Reorganizar: tudo como está. Automático: todas as combinações em pé/deitada
+    // (com muitas artes ou peças, só "todas em pé" e "todas deitadas").
+    const masks=!rotate?[0]:(n<=5&&pieces.length<=150)?[...Array(1<<n).keys()]:[0,all];
+    const tries=masks.map(m=>[m,false]);
+    if(rotate) tries.push([0,true]); // peça por peça, girando quando ajuda
+    for(const [mask,rot] of tries){
+      const list=mask?gangPiecesFor(mask):pieces;
+      for(const o of orders){
+        const pl=packPieces([...list].sort(o),width,gap,rot);
+        if(pl&&bottom(pl)<bottom(best)-1e-6) best=pl;
+      }
     }
   }
   return {placed:best, totalH:Math.max(bottom(best)+gap, sheetMinHeightCm())};
