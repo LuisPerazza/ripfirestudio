@@ -1541,6 +1541,7 @@ function renderCart(){
   $('#cartFooter').hidden=!d.items.length;
   const sending=cartUploads.some(j=>!j.error);
   $('#cartCheckout').disabled=sending;
+  renderCartLabel();
   $('#cartCheckout').textContent=sending?'Aguarde o envio das artes...':'Finalizar e pagar';
   $('#cartTotal').textContent=money(d.total);
   $('#cartSubtotalLabel').textContent=`${d.items.length} ${d.items.length===1?'item':'itens'}`;
@@ -1579,11 +1580,24 @@ function renderCart(){
       const el=$(`[data-cart-thumb="${o.id}"]`); if(el) el.innerHTML=`<img src="${URL.createObjectURL(blob)}" alt="">`; }catch{}
   });
 }
+// Etiqueta do pedido (só Admin): RIPFIRE, IMPURE... vai no nome dos arquivos da produção.
+const cleanLabel=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 -]/g,'').trim().toUpperCase().replace(/\s+/g,' ').slice(0,20).trim();
+function savedLabels(){ try{ return JSON.parse(localStorage.getItem('rf_order_labels')||'[]'); }catch{ return []; } }
+function rememberLabel(l){ if(!l) return; try{ localStorage.setItem('rf_order_labels',JSON.stringify([l,...savedLabels().filter(x=>x!==l)].slice(0,12))); }catch{} }
+function renderCartLabel(){
+  const box=$('#cartLabelBox'); if(!box) return;
+  box.hidden=!staffArts();
+  $('#cartLabelList').innerHTML=savedLabels().map(l=>`<option value="${esc(l)}">`).join('');
+}
 async function checkoutCart(){
   const btn=$('#cartCheckout'); btn.disabled=true; // evita pedido duplicado no clique duplo
   try{
     stat('#cartNotice','Fechando o pedido...',true);
-    const r=await fetch('/api/cart/checkout',{method:'POST',headers:buyerHeaders()}), d=await r.json().catch(()=>({}));
+    const label=staffArts()?cleanLabel($('#cartLabel').value):'';
+    const r=await fetch('/api/cart/checkout',{method:'POST',
+        headers:{...buyerHeaders(),...(label?{'X-Admin-Token':adminKey}:{}),'Content-Type':'application/json'},
+        body:JSON.stringify(label?{label}:{})}), d=await r.json().catch(()=>({}));
+    if(r.ok&&label){ rememberLabel(label); $('#cartLabel').value=''; }
     if(r.status===401){ logoutCustomer(); return openAuthModal(); }
     if(!r.ok) throw new Error(d.detail||'Não foi possível fechar o pedido.');
     cartData={items:[],total:0}; renderCart();
@@ -2742,13 +2756,13 @@ function renderOrders(){
   $$('#ordersFilters [data-ofilter]').forEach(b=>b.onclick=()=>{ADM.filter=b.dataset.ofilter;renderOrders()});
   const q=normTxt($('#ordersSearch').value.trim());
   const list=ADM.orders.filter(o=>(ADM.filter==='ALL'||orderStageKey(o)===ADM.filter)
-    &&(!q||normTxt(`${o.order_number} ${o.customer_name} ${o.customer_email||''}`).includes(q)));
+    &&(!q||normTxt(`${o.order_number} ${o.data?.label||''} ${o.customer_name} ${o.customer_email||''}`).includes(q)));
   $('#ordersTable').innerHTML=list.length?`<table class="adm-table adm-orders"><thead><tr>
       <th>Pedido</th><th>Cliente</th><th>Produto</th>${ADM.money?'<th>Valor</th>':''}<th>Etapa</th><th>Ações</th></tr></thead><tbody>
     ${list.map(o=>{const k=orderStageKey(o), prod=o.payment_status==='PAID'&&o.sale_type!=='PREMIUM_SUB', wa=waLink(o.customer_whatsapp);
       const profit=o.cost==null?null:Number(o.total)-Number(o.cost);
       return `<tr>
-        <td><b>${esc(o.order_number)}</b><small>${orderWhen(o)}${o.data?.cart?`<span class="o-when">item ${o.data.cart.item} de ${o.data.cart.of} da compra ${esc(o.data.cart.number)}</span>`:''}</small></td>
+        <td><b>${esc(o.order_number)}</b>${o.data?.label?` <span class="o-label">${esc(o.data.label)}</span>`:''}${adminRole==='admin'?` <button type="button" class="o-label-edit" data-olabel="${o.id}" title="${o.data?.label?'Trocar a etiqueta':'Pôr etiqueta (ex.: RIPFIRE)'}" aria-label="Etiqueta do pedido ${esc(o.order_number)}">${o.data?.label?'✎':'+ etiqueta'}</button>`:''}<small>${orderWhen(o)}${o.data?.cart?`<span class="o-when">item ${o.data.cart.item} de ${o.data.cart.of} da compra ${esc(o.data.cart.number)}</span>`:''}</small></td>
         <td>${esc(o.customer_name)}<small>${esc(o.customer_email||'')}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}</small></td>
         <td>${esc(ORDER_TYPES[o.sale_type]||o.sale_type)}<small>${esc(orderLine(o))}</small></td>
         ${ADM.money?`<td><b>${money(o.total)}</b>${profit==null?'':`<small>custo ${money(o.cost)} · <span class="${profit<0?'neg':'pos'}">lucro ${money(profit)}</span></small>`}</td>`:''}
@@ -2766,6 +2780,16 @@ function renderOrders(){
       const o=ADM.orders.find(x=>x.id===sel.dataset.stage); o.stage=sel.value; o.stage_by=d.stage_by; o.stage_at=Date.now()/1000; if(['FINALIZADO','ENVIADO'].includes(sel.value)) o.status='PRONTO';
       renderOrders(); }
     catch(e){ alert(e.message); sel.disabled=false; }
+  });
+  $$('#ordersTable [data-olabel]').forEach(b=>b.onclick=async()=>{
+    const o=ADM.orders.find(x=>x.id===b.dataset.olabel); if(!o) return;
+    const typed=prompt(`Etiqueta do pedido ${o.order_number} (ex.: RIPFIRE, IMPURE). Deixe vazio para tirar.${o.stage&&o.stage!=='PAGO'?'\n\nO PC da impressão já baixou este pedido: os arquivos que já estão lá continuam com o nome antigo.':''}`,o.data?.label||'');
+    if(typed===null) return;
+    try{ const d=await admFetch(`/api/admin/orders/${o.id}/label`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:typed})});
+      rememberLabel(d.label);
+      ADM.orders.filter(x=>x.id===o.id||(o.cart_id&&x.cart_id===o.cart_id)).forEach(x=>{ x.data={...(x.data||{})}; if(d.label) x.data.label=d.label; else delete x.data.label; });
+      renderOrders(); }
+    catch(e){ alert(e.message); }
   });
   $$('#ordersTable [data-place]').forEach(b=>b.onclick=()=>showPlacement(ADM.orders.find(x=>x.id===b.dataset.place)));
   $$('#ordersTable [data-wa]').forEach(a=>a.addEventListener('click',async()=>{

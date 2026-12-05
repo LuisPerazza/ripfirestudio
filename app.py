@@ -3739,10 +3739,25 @@ def remove_cart_item(item_id: str, buyer: dict[str, Any] = Depends(require_buyer
     return {"ok": True, "count": len(cart_rows(buyer["id"]))}
 
 
+def clean_order_label(value: Any) -> str:
+    """Etiqueta do pedido (só Admin): RIPFIRE, IMPURE... Vai no nome dos arquivos
+    da produção, então só letras, números, espaço e hífen, até 20 caracteres."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^A-Za-z0-9 -]", "", text).strip().upper()
+    return re.sub(r"\s+", " ", text)[:20].strip()
+
+
 @app.post("/api/cart/checkout")
-def cart_checkout(buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, Any]:
-    """Fecha o carrinho: os itens viram um pedido só, aguardando pagamento."""
+def cart_checkout(request: Request, payload: dict[str, Any] | None = None,
+                  buyer: dict[str, Any] = Depends(require_buyer),
+                  x_admin_token: str | None = Header(None)) -> dict[str, Any]:
+    """Fecha o carrinho: os itens viram um pedido só, aguardando pagamento.
+    Admin logado pode dar uma etiqueta ao pedido (payload.label)."""
     check_order_rate_limit(buyer)
+    label = clean_order_label((payload or {}).get("label"))
+    if label and not admin_from_headers(request, x_admin_token):
+        label = ""
     items = cart_rows(buyer["id"])
     if not items:
         raise HTTPException(400, "Seu carrinho está vazio.")
@@ -3760,6 +3775,8 @@ def cart_checkout(buyer: dict[str, Any] = Depends(require_buyer)) -> dict[str, A
                     data |= {"order_number": number, "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}
                     if cart_id:
                         data["cart"] = {"number": base, "item": i, "of": len(items)}
+                    if label:
+                        data["label"] = label
                     con.execute(
                         """INSERT INTO orders
                            (id,order_number,created_at,customer_name,customer_email,
@@ -4154,6 +4171,30 @@ def set_order_stage(order_id: str, payload: dict[str, Any], staff: dict[str, Any
             (stage, time.time(), staff["user"], stage, *ids)
         )
     return {"ok": True, "stage": stage, "stage_by": staff["user"]}
+
+
+@app.patch("/api/admin/orders/{order_id}/label", dependencies=[Depends(require_admin)])
+def set_order_label(order_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Muda a etiqueta do pedido (vale para todos os itens da mesma compra).
+    Arquivo que o PC da impressão já baixou continua com o nome antigo."""
+    label = clean_order_label(payload.get("label"))
+    with db() as con:
+        row = con.execute("SELECT id, cart_id FROM orders WHERE id=?", (order_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Pedido não encontrado.")
+        rows = con.execute("SELECT id, data_json FROM orders WHERE cart_id=?", (row["cart_id"],)).fetchall() \
+            if row["cart_id"] else con.execute("SELECT id, data_json FROM orders WHERE id=?", (order_id,)).fetchall()
+        for r in rows:
+            try:
+                data = json.loads(r["data_json"] or "{}")
+            except Exception:
+                data = {}
+            if label:
+                data["label"] = label
+            else:
+                data.pop("label", None)
+            con.execute("UPDATE orders SET data_json=? WHERE id=?", (json.dumps(data, ensure_ascii=False), r["id"]))
+    return {"ok": True, "label": label}
 
 
 # ---------- Aviso de pedido pelo WhatsApp ----------

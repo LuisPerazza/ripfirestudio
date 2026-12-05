@@ -205,6 +205,13 @@ def fetch_order_folder(site: Site, order: dict, target_root: Path) -> Path:
 
 # ---------------- Somente DTF ----------------
 
+def file_prefix(order: dict) -> str:
+    """Começo do nome dos arquivos: número do pedido + etiqueta do Admin, se tiver
+    (261204-0005_RIPFIRE_CHAPA_58,5x214,2cm.png)."""
+    label = re.sub(r"[^A-Za-z0-9-]+", "_", str((order.get("data") or {}).get("label") or "")).strip("_")[:20]
+    return f"{order['order_number']}_{label}" if label else order["order_number"]
+
+
 def safe(name: str, limit: int = 60) -> str:
     """Nome que o Windows aceita como pasta/arquivo."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(name or "")).strip().rstrip(". ")
@@ -367,6 +374,7 @@ def order_text(order: dict, data: dict, sheet_name: str, arts: list[tuple[dict, 
     total_qty = sum(int(s.get("qty") or 0) for s, _ in arts)
     lines = [
         f"PEDIDO {order['order_number']} - SOMENTE DTF",
+        *([f"Etiqueta: {data['label']}"] if data.get("label") else []),
         f"Data do pedido: {when}",
         "Pagamento: aprovado" + (f" (Mercado Pago {order['payment_ref']})" if order.get("payment_ref") else ""),
         "",
@@ -420,7 +428,7 @@ def build_dtf_order(site: Site, order: dict, target_root: Path) -> Path:
                 (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".pdf")]
         originals.append(hits[0] if hits else None)
     fmt = output_format([p for p in originals if p])
-    num = order["order_number"]
+    num = file_prefix(order)
     design = data.get("design") or {}
 
     sheet_src = next((p for p in raw.glob("ARTE_PRODUCAO.*")), None)
@@ -614,6 +622,7 @@ def shirt_text(order, data, product, sizes, art_rows, sleeve_rows) -> str:
     total = sum(q for _, q in sizes)
     lines = [
         f"PEDIDO {order['order_number']} - {SALE_LABEL.get(order['sale_type'], order['sale_type'])}",
+        *([f"Etiqueta: {data['label']}"] if data.get("label") else []),
         f"Data do pedido: {when}",
         "Pagamento: aprovado" + (f" (Mercado Pago {order['payment_ref']})" if order.get("payment_ref") else ""),
         "",
@@ -718,7 +727,7 @@ def build_shirt_order(site: Site, order: dict, target_root: Path) -> Path:
     if not sizes:
         raise ValueError("pedido sem tamanhos")
     total = sum(q for _, q in sizes)
-    num = order["order_number"]
+    num = file_prefix(order)
     work = target_root / ".baixando" / order["id"]
     raw, out = work / "baixado", work / "pronto"
     fetch_files(site, order, raw)

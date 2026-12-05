@@ -6,8 +6,8 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=96">
-  <link rel="stylesheet" href="/static/dark.css?v=33">
+  <link rel="stylesheet" href="/static/styles.css?v=97">
+  <link rel="stylesheet" href="/static/dark.css?v=34">
   <script src="/static/theme.js?v=1"></script>
 </head>
 <body class="is-home">
@@ -247,6 +247,10 @@
           <h2>Resumo</h2>
           <div class="cart-row"><span id="cartSubtotalLabel"></span><span id="cartSubtotal"></span></div>
           <div class="cart-total"><span>Total</span><b id="cartTotal"></b></div>
+          <label id="cartLabelBox" class="cart-label" hidden><span>Etiqueta do pedido <small>(só Admin)</small></span>
+            <input id="cartLabel" type="text" name="etiqueta-pedido" autocomplete="off" maxlength="20" list="cartLabelList" placeholder="Ex.: RIPFIRE, IMPURE">
+            <datalist id="cartLabelList"></datalist>
+            <small>Vai junto do número no nome dos arquivos: 261204-0005_RIPFIRE_CHAPA...</small></label>
           <button type="button" id="cartCheckout" class="primary full">Finalizar e pagar</button>
           <p id="cartKeepNote" class="small-note"></p>
         </aside>
@@ -761,7 +765,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=111"></script>
+<script src="/static/app.js?v=112"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

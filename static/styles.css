@@ -935,3 +935,11 @@ button.profile-avatar:hover::after,button.profile-avatar:focus-visible::after{tr
 .pf-cep-status{display:block;min-height:16px;font-size:12px}
 .pf-check{display:flex!important;align-items:center;gap:10px;font-weight:500;margin:8px 0 14px;cursor:pointer}
 .pf-check input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+
+/* Etiqueta do pedido (só Admin) */
+.cart-label{display:flex;flex-direction:column;gap:6px;margin:14px 0 10px;font-weight:700;font-size:14px}
+.cart-label small{font-weight:400;opacity:.7}
+.cart-label input{text-transform:uppercase;padding:10px 12px;border-radius:10px;border:1px solid #cfcfca;font:inherit;font-weight:700;letter-spacing:.04em}
+.o-label{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:6px;background:#1d1d1f;color:#fff;font-size:11px;font-weight:800;letter-spacing:.05em;vertical-align:middle}
+.o-label-edit{margin-left:4px;padding:1px 6px;border:1px dashed #b9b9b4;border-radius:6px;background:none;color:inherit;font-size:11px;cursor:pointer;opacity:.75;vertical-align:middle}
+.o-label-edit:hover{opacity:1}
