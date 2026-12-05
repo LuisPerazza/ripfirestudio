@@ -601,9 +601,9 @@ function bind(){
     if(f) handleGangFile(f);
   });
   $('#gangWidthCm').oninput=updateGangHeightPreview;
-  $('#gangRotatePiece').onclick=()=>{if(!gangSelected)return;rotateGangPiece(gangSelected);recalcGangCanvasHeight();renderGangCanvas();updatePrice();};
-  $('#gangFlipHBtn').onclick=()=>{if(!gangSelected)return;gangSelected.flipX=!gangSelected.flipX;renderGangCanvas();};
-  $('#gangFlipVBtn').onclick=()=>{if(!gangSelected)return;gangSelected.flipY=!gangSelected.flipY;renderGangCanvas();};
+  $('#gangRotatePiece').onclick=rotateGangSelection;
+  $('#gangFlipHBtn').onclick=()=>{if(!gangSelectedSet.size)return;gangSelectedSet.forEach(p=>p.flipX=!p.flipX);renderGangCanvas();};
+  $('#gangFlipVBtn').onclick=()=>{if(!gangSelectedSet.size)return;gangSelectedSet.forEach(p=>p.flipY=!p.flipY);renderGangCanvas();};
   $('#checkoutBtnGang').onclick=createGangOrder;
   $('#mockupForm').onsubmit=uploadMockup;
   $('#libCategoryForm').onsubmit=createLibraryCategory;$('#libUploadForm').onsubmit=uploadLibraryArts;
@@ -621,17 +621,19 @@ function toggleSale(){
   $('#editorLayout').classList.toggle('gang-mode', isGang);
   $$('.shirt-only').forEach(el=>el.style.display = isGang ? 'none' : 'block');
   $$('.gang-only').forEach(el=>el.style.display = isGang ? 'block' : 'none');
-  if(isGang){ if(t!==lastSheet){ lastSheet=t; fitGangToRoll(); } renderGangCanvas(); }
+  if(isGang){ if(t!==lastSheet){ swapGangSheet(lastSheet,t); lastSheet=t; } renderGangCanvas(); }
   else positionPrintArea();
 }
-// Trocou entre DTF Têxtil e DTF UV: o rolo muda de largura. Arte mais larga que
-// o rolo novo diminui (mantendo a proporção) e a chapa é montada de novo.
-function fitGangToRoll(){
-  const max=gangMaxW(); let shrunk=0;
-  gangItems.forEach(it=>{ if(it.wCm>max){ const r=it.hCm/it.wCm; it.wCm=r1(max); it.hCm=r1(max*r); shrunk++; } });
-  if(gangItems.length){ renderGangList(); autoArrangeGang(false); }
-  else gangHeightCm=sheetMinHeightCm();
-  stat('#checkoutStatusGang',shrunk?`${plural(shrunk,'arte diminuída','artes diminuídas')} para caber no rolo de ${fmtCm(sheetWidthCm())} cm.`:'',true);
+// Cada modalidade tem a sua chapa: o que foi montado no DTF Têxtil fica lá, e o
+// DTF UV abre com a chapa dele (vazia na primeira vez).
+const gangStore={};
+function swapGangSheet(from,to){
+  gangStore[from]={items:gangItems,pieces:gangPieces,height:gangHeightCm};
+  const next=gangStore[to]||{items:[],pieces:[],height:sheetMinHeightCm(to)};
+  gangItems=next.items; gangPieces=next.pieces; gangHeightCm=next.height;
+  gangAnchor=null; setGangSelection([]);
+  clearGangPending(); stat('#gangAddStatus','',true); stat('#checkoutStatusGang','',true);
+  renderGangList(); updatePrice();
 }
 // Malha (só modelos com mais de uma, ex.: Regular Cotton / Algodão), cada uma com seu preço.
 function renderFabrics(){
@@ -3660,11 +3662,11 @@ function setGangItemSize(it,dim,value){
   w=Math.min(Math.max(w,1),gangMaxW());
   it.wCm=r1(w); it.hCm=r1(w*ratio);
   applyItemSizeToPieces(it,null);
-  renderGangList(); autoArrangeGang(true);
+  renderGangList(); autoArrangeGang(true,false);
 }
 function setGangItemQty(it,qty){
   it.qty=Math.max(1,Math.min(999,Math.floor(Number(qty))||1));
-  renderGangList(); autoArrangeGang(true);
+  renderGangList(); autoArrangeGang(true,false); // mantém o lado (em pé/deitada) que o cliente escolheu
 }
 function renderGangList(){
   $('#gangCount').textContent=gangItems.length;
@@ -3766,7 +3768,7 @@ function packShelves(pieces,width,gap,edge=GANG_EDGE_X,top=GANG_EDGE){
 function gangPiecesFor(mask){
   const out=[];
   gangItems.forEach((it,i)=>{
-    const r=(mask>>i)&1;
+    const r=((mask>>i)&1)^(it.rot===90?1:0); // it.rot: o lado que o cliente escolheu ao girar
     for(let k=0;k<it.qty;k++) out.push({itemId:it.id,img:it.img,wCm:r?it.hCm:it.wCm,hCm:r?it.wCm:it.hCm,baseAngle:r?90:0,flipX:false,flipY:false});
   });
   return out;
@@ -3802,6 +3804,9 @@ function packGangSheet(rotate=true){
 function autoArrangeGang(rerender,rotate=true){
   const {placed,totalH}=packGangSheet(rotate);
   gangPieces=placed; gangHeightCm=totalH;
+  // Automático pode deitar artes: o lado escolhido passa a ser o da maioria das cópias.
+  if(rotate) gangItems.forEach(it=>{ const ps=placed.filter(p=>p.itemId===it.id);
+    if(ps.length) it.rot=ps.filter(p=>(p.angle||0)%180===90).length*2>ps.length?90:0; });
   gangAnchor=null; setGangSelection([]);
   if(rerender) renderGangCanvas();
   updatePrice();
@@ -3815,18 +3820,43 @@ function recalcGangCanvasHeight(){
   const maxBottom=gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0);
   gangHeightCm=Math.max(sheetMinHeightCm(), maxBottom+GANG_EDGE);
 }
-function rotateGangPiece(p){
-  const cx=p.xCm+p.wCm/2, cy=p.yCm+p.hCm/2;
-  [p.wCm,p.hCm]=[p.hCm,p.wCm];
-  p.angle=((p.angle||0)+90)%360;
-  p.xCm=cx-p.wCm/2; p.yCm=cy-p.hCm/2;
-  clampGangPiece(p);
+/* Girar alterna entre em pé e deitada (90°), nunca de cabeça pra baixo. O canto
+   de cima à esquerda fica no lugar e, se a peça não foi mexida, girar de novo
+   volta exatamente para onde estava (antes ela ia descendo a cada giro).
+   A arte guarda o lado escolhido (it.rot): mudar a quantidade ou reorganizar
+   mantém as cópias deitadas. */
+function rotateGangPiece(p,remember=true){
+  const u=p._rotUndo;
+  if(u&&u.after.x===p.xCm&&u.after.y===p.yCm&&u.after.angle===(p.angle||0)){
+    [p.wCm,p.hCm]=[p.hCm,p.wCm]; p.angle=u.before.angle; p.xCm=u.before.x; p.yCm=u.before.y; p._rotUndo=null;
+  }else{
+    const before={x:p.xCm,y:p.yCm,angle:p.angle||0};
+    [p.wCm,p.hCm]=[p.hCm,p.wCm];
+    p.angle=((p.angle||0)+90)%180;
+    clampGangPiece(p);
+    p._rotUndo={before,after:{x:p.xCm,y:p.yCm,angle:p.angle}};
+  }
+  const it=gangItems.find(x=>x.id===p.itemId);
+  if(it&&remember) it.rot=p.angle%180;
+}
+// Botão Girar: uma peça gira no lugar; várias selecionadas giram juntas e a
+// chapa é reorganizada para elas caberem (sem sobrepor).
+function rotateGangSelection(){
+  const sel=[...gangSelectedSet];
+  if(!sel.length) return;
+  if(sel.length===1){ rotateGangPiece(sel[0]); recalcGangCanvasHeight(); renderGangCanvas(); updatePrice(); return; }
+  // Todas para o mesmo lado: se a maioria está em pé, deita todas; senão, põe em pé.
+  const target=sel.filter(p=>(p.angle||0)%180===90).length*2<sel.length?90:0;
+  new Set(sel.map(p=>p.itemId)).forEach(id=>{ const it=gangItems.find(x=>x.id===id); if(it) it.rot=target; });
+  autoArrangeGang(true,false);
+  setGangSelection(gangPieces.filter(p=>sel.some(o=>o.itemId===p.itemId)));
+  renderGangCanvas();
 }
 function updateGangPieceButtons(){
-  const has=!!gangSelected;
-  $('#gangRotatePiece').disabled=!has;
-  $('#gangFlipHBtn').disabled=!has;
-  $('#gangFlipVBtn').disabled=!has;
+  const has=!!gangSelected, any=gangSelectedSet.size>0;
+  $('#gangRotatePiece').disabled=!any;
+  $('#gangFlipHBtn').disabled=!any;
+  $('#gangFlipVBtn').disabled=!any;
 }
 // Premium ativo: desconto no metro do DTF (o servidor confere e cobra igual).
 const premiumDtfOff=()=>hasPremium()?Number(CONFIG.premium_dtf_discount)||0:0;
