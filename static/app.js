@@ -3001,8 +3001,8 @@ async function showResetLink(url,whoLabel){
    consumo (por dia, semana ou mês) dividido pelos metros impressos no período.
    O CMYK são 4 cores: o consumo é por cor. O total vai para o campo do custo. */
 const CALC_DEFAULT={dias_mes:26,
-  textil:{m_dia:90,pet_preco:340,pet_m:100,pet_perda:10,branca_preco:180,branca_qtd:2,branca_per:'dia',cmyk_preco:180,cmyk_qtd:1},
-  uv:{m_dia:10,pet_preco:500,pet_m:100,pet_perda:10,branca_preco:190,branca_qtd:1,branca_per:'semana',verniz_preco:190,verniz_qtd:1,verniz_per:'semana',cmyk_preco:190,cmyk_qtd:1}};
+  textil:{luz_m:3.5,func_m:3.5,m_dia:90,pet_preco:340,pet_m:100,pet_perda:10,branca_preco:180,branca_qtd:2,branca_per:'dia',cmyk_preco:180,cmyk_qtd:1},
+  uv:{luz_m:3.5,func_m:3.5,m_dia:10,pet_preco:500,pet_m:100,pet_perda:10,branca_preco:190,branca_qtd:1,branca_per:'semana',verniz_preco:190,verniz_qtd:1,verniz_per:'semana',cmyk_preco:190,cmyk_qtd:1}};
 const CALC_TYPES=[
   {id:'textil',name:'DTF Têxtil',target:'dtf_per_meter',inks:[['branca','Tinta branca']]},
   {id:'uv',name:'DTF UV',target:'dtf_uv_per_meter',inks:[['branca','Tinta branca'],['verniz','Tinta verniz']]}];
@@ -3016,6 +3016,7 @@ function calcCost(t){
   const lines=[['PET',useful>0?(Number(v.pet_preco)||0)/useful:0]];
   CALC_TYPES.find(x=>x.id===t).inks.forEach(([k,l])=>lines.push([l,per((Number(v[k+'_preco'])||0)*(Number(v[k+'_qtd'])||0),v[k+'_per']||'dia')]));
   lines.push(['Tinta CMYK (4 cores)',per((Number(v.cmyk_preco)||0)*(Number(v.cmyk_qtd)||0)*4,'mes')]);
+  lines.push(['Luz',Number(v.luz_m)||0],['Funcionário',Number(v.func_m)||0]);
   return {lines,total:lines.reduce((a,[,x])=>a+x,0)};
 }
 function renderCostCalc(){
@@ -3037,6 +3038,9 @@ function renderCostCalc(){
       <div class="cc-sub">Tinta CMYK (4 cores)</div>
       <div class="cc-row"><label><span>Preço do litro</span>${num(T.id+'.cmyk_preco',v.cmyk_preco,'R$')}</label>
         <label><span>Litros de cada cor por mês</span>${num(T.id+'.cmyk_qtd',v.cmyk_qtd,'L','0.1')}</label></div>
+      <div class="cc-sub">Luz e funcionário</div>
+      <div class="cc-row"><label><span>Luz por metro</span>${num(T.id+'.luz_m',v.luz_m,'R$')}</label>
+        <label><span>Funcionário por metro</span>${num(T.id+'.func_m',v.func_m,'R$')}</label></div>
       <div class="cc-result" data-ccres="${T.id}"></div></div>`;}).join('')}</div>`;
   $$('#costCalc [data-calc]').forEach(el=>el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{
     const [a,b]=el.dataset.calc.split('.'), val=el.tagName==='SELECT'?el.value:el.value;
