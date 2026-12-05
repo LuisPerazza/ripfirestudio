@@ -66,8 +66,13 @@ async function refreshCustomer(){
 function saveCustomerToStorage(){
   try{ if(currentCustomer) localStorage.setItem('ripfire_customer', JSON.stringify(currentCustomer)); else localStorage.removeItem('ripfire_customer'); }catch{}
 }
+// Nome do pedido de teste do Admin: o usuário com espaços (LuisPerazza -> Luis Perazza).
+// O "teste" já vai marcado no pedido (TESTE no Admin e no txt da produção).
+function adminDisplayName(){
+  return String(adminUser||'Admin').replace(/([a-zà-ÿ])([A-Z])/g,'$1 $2').replace(/[_.]+/g,' ').trim()||'Admin';
+}
 function customerPayload(){
-  const c=currentCustomer||(adminBuyer()?{full_name:`TESTE ${adminUser||'Admin'}`}:{});
+  const c=currentCustomer||(adminBuyer()?{full_name:adminDisplayName()}:{});
   return {name:c.full_name||'', email:c.email||'', whatsapp:c.phone||'', cep:c.cep||'', address_number:c.address_number||'', document:c.document||''};
 }
 // Botão do menu: "Entrar", ou a inicial + primeiro nome do cliente logado,
