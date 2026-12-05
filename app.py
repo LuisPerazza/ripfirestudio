@@ -393,6 +393,11 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL,
                        subject TEXT NOT NULL, created_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0)""")
 
+        lib_cols = {r["name"] for r in con.execute("PRAGMA table_info(library_categories)").fetchall()}
+        if "private" not in lib_cols:
+            # Pasta só da empresa: some para o público (grátis e premium); só Admin
+            # e contas internas veem e usam as artes dela.
+            con.execute("ALTER TABLE library_categories ADD COLUMN private INTEGER NOT NULL DEFAULT 0")
         mockup_cols = {r["name"] for r in con.execute("PRAGMA table_info(shirt_mockups)").fetchall()}
         if "side" not in mockup_cols:
             con.execute("ALTER TABLE shirt_mockups ADD COLUMN side TEXT NOT NULL DEFAULT 'FRONT'")
@@ -535,6 +540,7 @@ def public_customer(row: dict[str, Any]) -> dict[str, Any]:
         "complement": row.get("complement") or "",
         "avatar_url": avatar_url(row),
         "cart_emails": not row.get("cart_mail_off"),
+        "internal": bool(row.get("internal")),
         # Conta criada pelo Google não tem senha: o perfil mostra "Criar senha".
         "has_password": bool(row.get("password_hash")),
     }
@@ -1152,7 +1158,7 @@ def digital_cfg() -> dict[str, Any]:
 def library_art(art_id: str) -> dict[str, Any]:
     with db() as con:
         row = con.execute(
-            """SELECT a.*, c.access FROM library_arts a
+            """SELECT a.*, c.access, COALESCE(c.private,0) AS private FROM library_arts a
                JOIN library_categories c ON c.id=a.category_id WHERE a.id=?""",
             (art_id,)
         ).fetchone()
@@ -2144,7 +2150,8 @@ def get_profile(customer: dict[str, Any] = Depends(require_customer)) -> dict[st
         ).fetchall()
         downloads = con.execute(
             """SELECT d.art_id, MAX(d.art_name) AS art_name, MAX(d.created_at) AS last_at, COUNT(*) AS times,
-                      MAX(CASE WHEN a.id IS NOT NULL THEN 1 ELSE 0 END) AS available, MAX(c.name) AS category, MAX(c.access) AS access
+                      MAX(CASE WHEN a.id IS NOT NULL THEN 1 ELSE 0 END) AS available, MAX(c.name) AS category, MAX(c.access) AS access,
+                      MAX(COALESCE(c.private,0)) AS private
                FROM digital_downloads d
                LEFT JOIN library_arts a ON a.id=d.art_id
                LEFT JOIN library_categories c ON c.id=a.category_id
@@ -2155,7 +2162,7 @@ def get_profile(customer: dict[str, Any] = Depends(require_customer)) -> dict[st
     return {
         "customer": public_customer(customer),
         "orders": [order_for_customer(dict(r)) for r in orders],
-        "downloads": [dict(d) for d in downloads],
+        "downloads": [with_private_thumb(dict(d), d["art_id"]) for d in downloads],
     }
 
 
@@ -2850,37 +2857,78 @@ def update_shirt_mockup_area(mockup_id: str, payload: dict[str, Any]) -> dict[st
     return {"ok": True}
 
 
+def company_viewer(request: Request, x_customer_token: str | None = Header(None),
+                   x_admin_token: str | None = Header(None)) -> bool:
+    """Pode ver as pastas só da empresa: Admin logado ou conta interna."""
+    if admin_from_headers(request, x_admin_token):
+        return True
+    customer = customer_from_token(x_customer_token)
+    return bool(customer and customer.get("internal"))
+
+
+def lib_thumb_sig(art_id: str, exp: int) -> str:
+    return hmac.new(mail_secret(), f"libthumb:{art_id}:{exp}".encode(), "sha256").hexdigest()[:24]
+
+
+def lib_thumb_url(art_id: str) -> str:
+    """Miniatura de arte da empresa: a <img> não manda o login, então o link vem
+    assinado e vale até o fim do dia seguinte (o mesmo link o dia todo, pro cache)."""
+    exp = (int(time.time() // 86400) + 2) * 86400
+    return f"/api/library/arts/{art_id}/thumb?e={exp}&s={lib_thumb_sig(art_id, exp)}"
+
+
+def with_private_thumb(row: dict[str, Any], art_id: str) -> dict[str, Any]:
+    if row.pop("private", 0):
+        row["thumb"] = lib_thumb_url(art_id)
+    return row
+
+
 @app.get("/api/library")
-def get_library() -> dict[str, Any]:
-    """Os dois lados e as pastas de cada um, com a quantidade de artes (as artes vêm por pasta)."""
+def get_library(company: bool = Depends(company_viewer)) -> dict[str, Any]:
+    """Os dois lados e as pastas de cada um, com a quantidade de artes (as artes vêm por pasta).
+    Pasta só da empresa só aparece para Admin e conta interna."""
     with db() as con:
         rows = con.execute(
-            """SELECT c.*, (SELECT COUNT(*) FROM library_arts a WHERE a.category_id=c.id) AS art_count
-               FROM library_categories c ORDER BY lower(c.name)"""
+            f"""SELECT c.*, COALESCE(c.private,0) AS private,
+                       (SELECT COUNT(*) FROM library_arts a WHERE a.category_id=c.id) AS art_count
+               FROM library_categories c {'' if company else 'WHERE COALESCE(c.private,0)=0'}
+               ORDER BY lower(c.name)"""
         ).fetchall()
     return {"categories": [dict(r) for r in rows]}
 
 
 @app.get("/api/library/categories/{category_id}/arts")
-def get_library_arts(category_id: str) -> list[dict[str, Any]]:
+def get_library_arts(category_id: str, company: bool = Depends(company_viewer)) -> list[dict[str, Any]]:
     with db() as con:
+        cat = con.execute("SELECT COALESCE(private,0) AS private FROM library_categories WHERE id=?",
+                          (category_id,)).fetchone()
+        if cat and cat["private"] and not company:
+            raise HTTPException(404, "Pasta não encontrada.")
         rows = con.execute(
             "SELECT id, name, created_at FROM library_arts WHERE category_id=? ORDER BY created_at DESC",
             (category_id,)
         ).fetchall()
-    return [dict(r) for r in rows]
+    private = bool(cat and cat["private"])
+    return [{**dict(r), **({"thumb": lib_thumb_url(r["id"])} if private else {})} for r in rows]
 
 
 @app.get("/api/library/arts/{art_id}/thumb")
-def library_art_thumb(art_id: str):
+def library_art_thumb(request: Request, art_id: str, e: int = 0, s: str = "",
+                      x_admin_token: str | None = Header(None)):
+    art = library_art(art_id)
+    if art["private"]:
+        signed = e > time.time() and hmac.compare_digest(s.encode(), lib_thumb_sig(art_id, e).encode())
+        if not signed and not admin_from_headers(request, x_admin_token):
+            raise HTTPException(404, "Arte não encontrada.")
     try:
-        path = library_preview(library_art(art_id))
+        path = library_preview(art)
     except ThumbTooBig:
         # Arte grande demais para o servidor: prévia provisória, sem cache, até o
         # navegador do Admin mandar a miniatura (POST .../thumb).
         return FileResponse(THUMB_PLACEHOLDER, media_type="image/webp",
                             headers={"Cache-Control": "no-store", "X-Thumb-Missing": "1"})
-    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
+    cache = "private, max-age=86400" if art["private"] else "max-age=86400"
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": cache})
 
 
 @app.get("/api/admin/library/missing-thumbs", dependencies=[Depends(require_admin)])
@@ -2968,6 +3016,8 @@ def library_art_file(art_id: str, download: bool = False, viewer: dict[str, Any]
     Admin logado abre tudo, como se fosse premium (é como ele testa as artes)."""
     admin, customer = viewer["admin"], viewer["customer"]
     art = library_art(art_id)
+    if art["private"] and not admin and not (customer and customer.get("internal")):
+        raise HTTPException(404, "Arte não encontrada.")  # pasta só da empresa
     if art["access"] == "premium" and not admin and not premium_active(customer):
         raise HTTPException(403, "Essa arte é premium. Assine o premium para baixar e usar.")
     path = Path(art["file_path"])
@@ -3004,10 +3054,13 @@ def create_library_category(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.patch("/api/admin/library/categories/{category_id}", dependencies=[Depends(require_admin)])
 def update_library_category(category_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Renomeia a pasta ou passa ela para o outro lado (as artes mudam de acesso junto)."""
+    """Renomeia a pasta, passa ela para o outro lado (as artes mudam de acesso junto)
+    ou marca/desmarca como só da empresa (private)."""
     if category_id in LIBRARY_SIDES:
         raise HTTPException(400, "Os lados Grátis e Premium são fixos.")
-    fields: dict[str, str] = {}
+    fields: dict[str, Any] = {}
+    if "private" in payload:
+        fields["private"] = 1 if payload["private"] else 0
     if "name" in payload:
         fields["name"] = str(payload["name"] or "").strip()
         if not fields["name"]:

@@ -285,6 +285,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cart_id TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS files_purged_at DOUBLE PRECISION NOT NULL DEFAULT 0;
+-- Pasta só da empresa: some para o público; só Admin e conta interna veem.
+ALTER TABLE library_categories ADD COLUMN IF NOT EXISTS private INTEGER NOT NULL DEFAULT 0;
 -- Conta interna (produção da Ripfire): pedidos aprovados sem cobrança, payment_ref INTERNO.
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS internal INTEGER NOT NULL DEFAULT 0;
 -- Lembrete de carrinho: último e-mail e se o cliente desligou.

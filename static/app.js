@@ -93,6 +93,7 @@ function renderAccountBoxes(){
   $('.nav-btn[data-tab="admin"]').hidden=!(adminKey&&logged);
   if(CONFIG) updatePrice(); // premium muda o preço do metro do DTF
   renderLibrary(); // selos e botões mudam com a conta
+  syncLibAccess(); // conta interna entrou/saiu: as pastas da empresa aparecem/somem
   refreshCartCount();
 }
 const customerInitial=()=>(currentCustomer?.nickname||currentCustomer?.full_name||currentCustomer?.email||'?').trim().charAt(0).toUpperCase();
@@ -1698,6 +1699,7 @@ function syncAdminUi(){
   // pra não repetir. Com conta de cliente aberta também, ele volta.
   $('.nav-btn[data-tab="admin"]').hidden=!(logged&&currentCustomer);
   renderNavAccount();
+  syncLibAccess();
   if(!logged&&$('#admin').classList.contains('active')) tab('home');
   $('#printAreaMove').hidden=!logged;
   $('#printAreaResize').hidden=!logged;
@@ -1751,6 +1753,15 @@ const hasPremium=()=>!!currentCustomer && (currentCustomer.premium_until||0)*100
 // Admin logado vê e usa todas as artes como se fosse premium (pra testar o que sobe).
 const staffArts=()=>!!adminKey&&adminRole==='admin';
 const artsUnlocked=()=>hasPremium()||staffArts();
+// Pastas só da empresa: o servidor só lista para Admin e conta interna, então as
+// buscas da biblioteca vão com o login. Mudou quem pode ver → busca de novo.
+function libHeaders(){return {...customerHeaders(),...(adminKey&&adminRole==='admin'?adminHeaders():{})}}
+function libAccessKey(){return `${currentCustomer?.internal?1:0}${adminKey&&adminRole==='admin'?1:0}`}
+var libAccess=null;
+function syncLibAccess(){ if(libAccess!==null&&libAccess!==libAccessKey()) loadLibrary(); }
+// Miniatura: arte da empresa vem com link assinado (a <img> não manda o login).
+const thumbSrc=a=>a.thumb||`/api/library/arts/${a.id||a.art_id}/thumb`;
+const privBadge=c=>c?.private?'<span class="lib-badge private">Só empresa</span>':'';
 const normTxt=v=>String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 const libCat=id=>library.categories.find(c=>c.id===id);
 const libSubs=id=>library.categories.filter(c=>c.parent_id===id);
@@ -1761,7 +1772,8 @@ function libBadge(access){
   return `<span class="lib-badge ${access}">${ACCESS_LABEL[access]}</span>`;
 }
 async function loadLibrary(){
-  try{ const r=await fetch('/api/library'); if(r.ok) library=await r.json().catch(()=>({})); }catch{}
+  libAccess=libAccessKey();
+  try{ const r=await fetch('/api/library',{headers:libHeaders()}); if(r.ok) library=await r.json().catch(()=>({})); }catch{}
   libArts={}; // as artes de cada categoria são buscadas de novo ao abrir
   renderLibrary(); renderLibraryAdmin();
 }
@@ -1796,7 +1808,7 @@ function renderLibrary(){
   box.innerHTML=`<button type="button" class="lib-back" data-lib-go>← Voltar a ${esc(side.name)}</button>
     <h1 class="lib-title">${esc(sub.name)}</h1>
     <p class="lib-crumb">Biblioteca → ${esc(side.name)} → ${esc(sub.name)}</p>
-    ${libBadge(sub.access)}
+    ${libBadge(sub.access)} ${privBadge(sub)}
     <div class="lib-sortbar"><label class="lib-field"><span>Ordenar artes</span><select id="libArtSort">
       <option value="recent">Mais recente</option><option value="old">Mais antigo</option><option value="name">Nome (A–Z)</option></select></label>
       <button type="button" class="lib-apply" id="libArtApply">Aplicar</button></div>
@@ -1817,7 +1829,7 @@ function renderLibGrid(){
   const q=normTxt(libQuery.trim()), cards=libSubs(libView.catId).filter(c=>normTxt(c.name).includes(q));
   const sorters={name:(a,b)=>a.name.localeCompare(b.name,'pt-BR',{numeric:true}),name_desc:(a,b)=>b.name.localeCompare(a.name,'pt-BR',{numeric:true}),count:(a,b)=>(b.art_count||0)-(a.art_count||0),recent:(a,b)=>b.created_at-a.created_at};
   cards.sort(sorters[libSort]||sorters.name);
-  $('#libGrid').innerHTML=cards.map(c=>`<button type="button" class="lib-card" data-lib-open="${c.id}">${libBadge(c.access)}
+  $('#libGrid').innerHTML=cards.map(c=>`<button type="button" class="lib-card" data-lib-open="${c.id}">${c.private?privBadge(c):libBadge(c.access)}
       <b>${esc(c.name)}</b><small>${plural(c.art_count||0,'arte','artes')}</small></button>`).join('')
     ||`<p class="lib-empty">${q?'Nenhuma pasta encontrada para essa busca neste lado.':'Nenhuma pasta neste lado ainda.'}</p>`;
   $$('#libGrid [data-lib-open]').forEach(b=>b.onclick=()=>{libView.subId=b.dataset.libOpen;renderLibrary();scrollLibTop()});
@@ -1825,7 +1837,7 @@ function renderLibGrid(){
 async function renderLibArts(cat){
   if(!libArts[cat.id]){
     $('#libArts').innerHTML='<p class="lib-empty">Carregando artes...</p>';
-    try{ const r=await fetch(`/api/library/categories/${cat.id}/arts`); libArts[cat.id]=r.ok?await r.json().catch(()=>({})):[]; }catch{ libArts[cat.id]=[]; }
+    try{ const r=await fetch(`/api/library/categories/${cat.id}/arts`,{headers:libHeaders()}); libArts[cat.id]=r.ok?await r.json().catch(()=>({})):[]; }catch{ libArts[cat.id]=[]; }
     if(libView.subId!==cat.id||!$('#libArts')) return; // a pessoa já saiu desta pasta
   }
   const locked=cat.access==='premium'&&!artsUnlocked();
@@ -1833,7 +1845,7 @@ async function renderLibArts(cat){
   const arts=[...libArts[cat.id]].sort(sorters[libArtSort]||sorters.recent);
   arts.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
   $('#libArts').innerHTML=arts.map(a=>`<article class="lib-art${locked?' locked':''}">
-      <div class="lib-art-img"><img src="/api/library/arts/${a.id}/thumb" alt="${esc(a.name)}" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒 Premium</span>':''}</div>
+      <div class="lib-art-img"><img src="${thumbSrc(a)}" alt="${esc(a.name)}" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒 Premium</span>':''}</div>
       <div class="lib-art-body"><b title="${esc(a.name)}">${esc(a.name)}</b>
         ${locked?'<button type="button" class="lib-dl" data-lib-subscribe>Assinar para baixar</button>'
           :`<button type="button" class="lib-dl" data-lib-dl="${a.id}">Baixar</button>
@@ -1968,20 +1980,20 @@ function renderApFolders(){
   const cards=libSubs(apView.side).filter(c=>normTxt(c.name).includes(q))
     .sort((a,b)=>a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
   $('#apFolders').innerHTML=cards.map(c=>`<button type="button" class="ap-folder" data-ap-open="${c.id}">
-      <span class="ap-folder-icon" aria-hidden="true">▣</span><b>${esc(c.name)}</b><small>${plural(c.art_count||0,'arte','artes')}</small></button>`).join('')
+      <span class="ap-folder-icon" aria-hidden="true">${c.private?'🔒':'▣'}</span><b>${esc(c.name)}</b><small>${plural(c.art_count||0,'arte','artes')}</small></button>`).join('')
     ||`<p class="ap-empty">${q?'Nenhuma pasta encontrada.':library.categories.length?'Nenhuma pasta neste lado ainda.':'Carregando...'}</p>`;
   $$('#apFolders [data-ap-open]').forEach(b=>b.onclick=()=>{apView.subId=b.dataset.apOpen;renderArtPicker()});
 }
 async function renderApArts(cat){
   if(!libArts[cat.id]){
-    try{ const r=await fetch(`/api/library/categories/${cat.id}/arts`); libArts[cat.id]=r.ok?await r.json().catch(()=>[]):[]; }catch{ libArts[cat.id]=[]; }
+    try{ const r=await fetch(`/api/library/categories/${cat.id}/arts`,{headers:libHeaders()}); libArts[cat.id]=r.ok?await r.json().catch(()=>[]):[]; }catch{ libArts[cat.id]=[]; }
   }
   if(apView.subId!==cat.id||!$('#apArts')) return; // saiu da pasta enquanto carregava
   const locked=cat.access==='premium'&&!artsUnlocked();
   const arts=[...libArts[cat.id]].sort((a,b)=>b.created_at-a.created_at);
   arts.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
   $('#apArts').innerHTML=arts.map(a=>`<button type="button" class="ap-art${locked?' locked':''}" data-ap-use="${a.id}" title="${esc(a.name)}">
-      <span class="ap-art-img"><img src="/api/library/arts/${a.id}/thumb" alt="" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒</span>':''}</span>
+      <span class="ap-art-img"><img src="${thumbSrc(a)}" alt="" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒</span>':''}</span>
       <span class="ap-art-name">${esc(a.name)}</span><span class="ap-art-cta">${locked?'Premium':'Usar arte'}</span></button>`).join('')
     ||'<p class="ap-empty">Nenhuma arte nesta pasta ainda.</p>';
   $$('#apArts [data-ap-use]').forEach(b=>b.onclick=()=>locked?($('#apStatus').textContent='Essa arte é premium. Assine para usar.'):pickArt(b.dataset.apUse,b));
@@ -2174,7 +2186,7 @@ async function toggleOrderDetail(btn){
 function renderProfileDownloads(list){
   $('#profileDownloads').innerHTML=list.map(dl=>{
     const ok=!!dl.available;
-    return `<div class="p-dl"><div class="p-dl-img">${ok?`<img src="/api/library/arts/${dl.art_id}/thumb" alt="" loading="lazy">`:''}</div>
+    return `<div class="p-dl"><div class="p-dl-img">${ok?`<img src="${thumbSrc(dl)}" alt="" loading="lazy">`:''}</div>
       <div class="p-dl-body"><b>${esc(dl.art_name)}</b><small>${ok?esc(dl.category||''):'Não está mais no site'}</small>
       <button type="button" data-redl="${dl.art_id}"${ok?'':' disabled'}>Baixar de novo</button></div></div>`;
   }).join('')||(profileData?`<div class="p-empty"><span class="p-empty-shirt flat" aria-hidden="true"><img class="pe-light" src="/static/img/downloads-vazio-claro.png" alt="" width="60" height="60"><img class="pe-dark" src="/static/img/downloads-vazio-escuro.png" alt="" width="60" height="60"></span><b>Suas artes baixadas ficam aqui</b>
@@ -2979,15 +2991,16 @@ function renderLibraryAdmin(){
   $('#libTree').innerHTML=LIB_SIDES.filter(libCat).map(id=>`<div class="adm-lib-group"><div class="adm-lib-gtitle ${id}">${id==='premium'?'★':'↓'} ${esc(libCat(id).name)}
       <small>${plural(libTotal(id),'arte','artes')}</small></div>
       ${byName(libSubs(id)).map(c=>`<button type="button" class="adm-lib-folder${c.id===ADM.libSel?' on':''}" data-lib-sel="${c.id}">
-        <span>${esc(c.name)}</span><small>${c.art_count||0}</small></button>`).join('')||'<p class="adm-note">Nenhuma pasta.</p>'}</div>`).join('');
+        <span>${c.private?'🔒 ':''}${esc(c.name)}</span><small>${c.art_count||0}</small></button>`).join('')||'<p class="adm-note">Nenhuma pasta.</p>'}</div>`).join('');
   $$('#libTree [data-lib-sel]').forEach(b=>b.onclick=()=>{ADM.libSel=b.dataset.libSel;renderLibraryAdmin()});
   const c=libCat(ADM.libSel);
   $('#libUploadForm').hidden=!c;
   if(!c){ $('#libFolderHead').innerHTML='<h3>Crie uma pasta pra começar</h3>'; $('#libAdminArts').innerHTML=''; return; }
   const to=c.access==='premium'?'free':'premium';
-  $('#libFolderHead').innerHTML=`<div><h3>${esc(c.name)}</h3><span class="lib-badge ${c.access}">${ACCESS_LABEL[c.access]}</span> <small class="adm-note">${plural(c.art_count||0,'arte','artes')}</small></div>
+  $('#libFolderHead').innerHTML=`<div><h3>${esc(c.name)}</h3><span class="lib-badge ${c.access}">${ACCESS_LABEL[c.access]}</span> ${privBadge(c)} <small class="adm-note">${plural(c.art_count||0,'arte','artes')}</small></div>
     <div class="adm-lib-actions"><button type="button" class="adm-btn sm ghost" data-lib-act="rename">Renomear</button>
       <button type="button" class="adm-btn sm ghost" data-lib-act="move">Mover para ${ACCESS_LABEL[to]}</button>
+      <button type="button" class="adm-btn sm ghost" data-lib-act="private" title="Pasta só da empresa: some para o público; só o Admin e as contas internas veem e usam">${c.private?'Mostrar para o público':'Ocultar (só empresa)'}</button>
       <button type="button" class="adm-btn sm danger" data-lib-act="delete">Excluir pasta</button></div>`;
   const act=async fn=>{try{await fn();await loadLibrary()}catch(e){alert(e.message)}};
   const patch=body=>libAdminFetch(`/api/admin/library/categories/${c.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -2995,6 +3008,8 @@ function renderLibraryAdmin(){
     const a=b.dataset.libAct;
     if(a==='rename'){const name=prompt('Novo nome da pasta:',c.name); if(name&&name.trim()) act(()=>patch({name}));}
     if(a==='move'&&confirm(`Mover "${c.name}" para ${ACCESS_LABEL[to]}? ${c.art_count?`As ${plural(c.art_count,'arte','artes')} passam a ser ${to==='premium'?'premium':'grátis'}.`:''}`)) act(()=>patch({parent_id:to}));
+    if(a==='private'&&confirm(c.private?`Mostrar "${c.name}" para o público de novo? As artes voltam a aparecer para os clientes (${ACCESS_LABEL[c.access]}).`
+      :`Ocultar "${c.name}" do público? A pasta some para clientes grátis e premium; só o Admin e as contas internas veem e usam as artes.`)) act(()=>patch({private:!c.private}));
     if(a==='delete'&&confirm(`Excluir a pasta "${c.name}" e ${plural(c.art_count||0,'arte','artes')}? Os arquivos são apagados e não dá para desfazer.`))
       act(()=>libAdminFetch(`/api/admin/library/categories/${c.id}`,{method:'DELETE'}));
   });
@@ -3003,11 +3018,11 @@ function renderLibraryAdmin(){
 async function renderLibraryAdminArts(c){
   const box=$('#libAdminArts');
   if(!libArts[c.id]){ box.innerHTML='<p class="adm-note">Carregando artes...</p>';
-    try{ const r=await fetch(`/api/library/categories/${c.id}/arts`); libArts[c.id]=r.ok?await r.json().catch(()=>[]):[]; }catch{ libArts[c.id]=[]; } }
+    try{ const r=await fetch(`/api/library/categories/${c.id}/arts`,{headers:libHeaders()}); libArts[c.id]=r.ok?await r.json().catch(()=>[]):[]; }catch{ libArts[c.id]=[]; } }
   if(ADM.libSel!==c.id) return;
   const arts=[...libArts[c.id]].sort((a,b)=>b.created_at-a.created_at);
   arts.forEach(a=>{libArtIndex[a.id]={name:a.name,access:c.access}});
-  box.innerHTML=arts.map(a=>`<figure class="adm-art"><div><img src="/api/library/arts/${a.id}/thumb" alt="" loading="lazy"></div>
+  box.innerHTML=arts.map(a=>`<figure class="adm-art"><div><img src="${thumbSrc(a)}" alt="" loading="lazy"></div>
       <figcaption title="${esc(a.name)}">${esc(a.name)}</figcaption><button type="button" data-lib-del="${a.id}" aria-label="Excluir ${esc(a.name)}" title="Excluir">🗑</button></figure>`).join('')
     ||'<p class="adm-empty">Nenhuma arte nesta pasta. Envie pela área acima.</p>';
   $$('#libAdminArts [data-lib-del]').forEach(b=>b.onclick=()=>deleteLibraryArt(b.dataset.libDel));
@@ -3041,13 +3056,13 @@ async function fixMissingThumbs(arts){
   if(fixingThumbs) return; fixingThumbs=true;
   try{
     for(const a of arts){
-      const r=await fetch(`/api/library/arts/${a.id}/thumb`,{cache:'no-store'}).catch(()=>null);
+      const r=await fetch(`/api/library/arts/${a.id}/thumb`,{cache:'no-store',headers:adminHeaders()}).catch(()=>null);
       if(!r||r.headers.get('X-Thumb-Missing')!=='1') continue;
       try{
         const f=await fetch(`/api/library/arts/${a.id}/file`,{headers:adminHeaders()});
         if(!f.ok) continue;
         await sendArtThumb(a.id,await f.blob());
-        $$(`img[src^="/api/library/arts/${a.id}/thumb"]`).forEach(img=>img.src=`/api/library/arts/${a.id}/thumb?v=${Date.now()}`);
+        $$(`img[src^="/api/library/arts/${a.id}/thumb"]`).forEach(img=>img.src=`${thumbSrc(a)}${a.thumb?'&':'?'}v=${Date.now()}`);
       }catch(e){ console.warn('miniatura',a.id,e); }
     }
   }finally{ fixingThumbs=false; }

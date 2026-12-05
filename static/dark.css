@@ -159,6 +159,7 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#121214;--paper:#1c1c1f;--ink:#ec
 :where(html[data-theme="dark"]) .lib-card small{color:#a8a8b0}
 :where(html[data-theme="dark"]) .lib-badge.free{background:#26262a;color:#c8c8ce;border:1px solid #3a3a40}
 :where(html[data-theme="dark"]) .lib-badge.premium{background:rgba(155,89,182,.12);color:#c99be0;border:1px solid rgba(155,89,182,.45)}
+:where(html[data-theme="dark"]) .lib-badge.private{background:#f2f2f2;color:#111;border:1px solid #f2f2f2}
 :where(html[data-theme="dark"]) .lib-badge.total{background:rgba(155,89,182,.18);color:#e2c6f2;border:1px solid rgba(155,89,182,.5)}
 :where(html[data-theme="dark"]) .lib-back{border:0;background:none;color:#a8a8b0}
 :where(html[data-theme="dark"]) .lib-back:hover{color:#ececef}

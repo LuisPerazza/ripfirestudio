@@ -201,6 +201,7 @@ body.is-digital .lib-side.on{background:#f6eefa}
 .lib-badge{display:inline-block;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700}
 .lib-badge.free{background:#efefec;color:#4a4a50;border:1px solid #d7d7d2}
 .lib-badge.premium{background:rgba(155,89,182,.12);color:#7d3f9a;border:1px solid rgba(155,89,182,.45)}
+.lib-badge.private{background:#1d1d1f;color:#fff;border:1px solid #1d1d1f}
 .lib-badge.total{background:rgba(155,89,182,.18);color:#5b2b75;border:1px solid rgba(155,89,182,.5)}
 .lib-back{border:0;background:none;color:#5c5c62;font-size:14px;padding:0;margin-bottom:20px}
 .lib-back:hover{color:#181818}
