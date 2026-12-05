@@ -1784,6 +1784,10 @@ const uploadError=(r,d)=>d.detail||(r.status===413?'Arquivo grande demais para e
 // libView.catId é o lado aberto e libView.subId a pasta aberta.
 let library={categories:[]}, libView={catId:'free',subId:null}, libArts={}, libArtIndex={};
 let libQuery='', libSort='name', libArtSort='recent', premiumNotice=null;
+// Busca por nome de arte dentro da pasta (zera ao abrir outra pasta).
+let artQuery='', artQueryCat=null;
+function artSearchFor(catId){ if(artQueryCat!==catId){ artQueryCat=catId; artQuery=''; } return artQuery; }
+const artMatches=(a,q)=>!q||normTxt(a.name).includes(normTxt(q.trim()));
 const LIB_SIDES=['free','premium'];
 const ACCESS_LABEL={free:'Grátis',premium:'Premium'};
 const hasPremium=()=>!!currentCustomer && (currentCustomer.premium_until||0)*1000>Date.now();
@@ -1853,13 +1857,15 @@ function renderLibrary(){
     <h1 class="lib-title">${esc(sub.name)}</h1>
     <p class="lib-crumb">Biblioteca → ${esc(side.name)} → ${esc(sub.name)}</p>
     ${libBadge(sub.access)} ${privBadge(sub)}
-    <div class="lib-sortbar"><label class="lib-field"><span>Ordenar artes</span><select id="libArtSort">
+    <div class="lib-sortbar"><label class="lib-field"><span>Pesquisar arte</span><input id="libArtSearch" type="search" name="busca-arte" autocomplete="off" placeholder="Nome da arte (exemplo: graça)" value="${esc(artSearchFor(sub.id))}"></label>
+      <label class="lib-field"><span>Ordenar artes</span><select id="libArtSort">
       <option value="recent">Mais recente</option><option value="old">Mais antigo</option><option value="name">Nome (A–Z)</option></select></label>
       <button type="button" class="lib-apply" id="libArtApply">Aplicar</button></div>
     <div id="libArts" class="lib-arts"></div>`;
   $('#libraryView [data-lib-go]').onclick=()=>{libView.subId=null;renderLibrary();scrollLibTop()};
   const sel=$('#libArtSort'), apply=()=>{libArtSort=sel.value;renderLibArts(sub)};
   sel.value=libArtSort; sel.onchange=apply; $('#libArtApply').onclick=apply;
+  $('#libArtSearch').oninput=e=>{artQuery=folderQuery(e.target);renderLibArts(sub)};
   renderLibArts(sub);
 }
 function libSideHtml(id){
@@ -1886,8 +1892,9 @@ async function renderLibArts(cat){
   }
   const locked=cat.access==='premium'&&!artsUnlocked();
   const sorters={recent:(a,b)=>b.created_at-a.created_at,old:(a,b)=>a.created_at-b.created_at,name:(a,b)=>a.name.localeCompare(b.name,'pt-BR')};
-  const arts=[...libArts[cat.id]].sort(sorters[libArtSort]||sorters.recent);
-  arts.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
+  const all=[...libArts[cat.id]], q=artSearchFor(cat.id);
+  all.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
+  const arts=all.filter(a=>artMatches(a,q)).sort(sorters[libArtSort]||sorters.recent);
   $('#libArts').innerHTML=arts.map(a=>`<article class="lib-art${locked?' locked':''}">
       <div class="lib-art-img"><img src="${thumbSrc(a)}" alt="${esc(a.name)}" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒 Premium</span>':''}</div>
       <div class="lib-art-body"><b title="${esc(a.name)}">${esc(a.name)}</b>
@@ -1895,7 +1902,7 @@ async function renderLibArts(cat){
           :`<button type="button" class="lib-dl" data-lib-dl="${a.id}">Baixar</button>
             <div class="lib-use"><button type="button" data-lib-use="${a.id}:FINISHED_SHIRT" title="Usar na camisa">Na camisa</button><button type="button" data-lib-use="${a.id}:DTF_ONLY" title="Usar no DTF">No DTF</button></div>`}
         ${adminKey?`<button type="button" class="lib-del" data-lib-del="${a.id}">Excluir arte</button>`:''}
-      </div></article>`).join('')||'<p class="lib-empty">Nenhuma arte nesta pasta ainda.</p>';
+      </div></article>`).join('')||`<p class="lib-empty">${q&&all.length?'Nenhuma arte com esse nome nesta pasta.':'Nenhuma arte nesta pasta ainda.'}</p>`;
   $$('#libArts [data-lib-dl]').forEach(b=>b.onclick=()=>downloadLibraryArt(b.dataset.libDl,b));
   $$('#libArts [data-lib-use]').forEach(b=>b.onclick=()=>useLibraryArt(b.dataset.libUse,b));
   $$('#libArts [data-lib-subscribe]').forEach(b=>b.onclick=subscribePremium);
@@ -2016,8 +2023,11 @@ function renderArtPicker(){
     return;
   }
   $('#apBody').innerHTML=`<button type="button" class="ap-back" data-ap-back>← ${esc(libCat(apView.side)?.name||'Voltar')}</button>
-    <h3 class="ap-folder-title">${esc(sub.name)}</h3><div id="apArts" class="ap-arts"><p class="ap-empty">Carregando artes...</p></div>`;
+    <h3 class="ap-folder-title">${esc(sub.name)}</h3>
+    <input id="apArtSearch" class="ap-search" type="search" name="busca-arte" autocomplete="off" placeholder="Buscar arte pelo nome" value="${esc(artSearchFor(sub.id))}" aria-label="Buscar arte nesta pasta">
+    <div id="apArts" class="ap-arts"><p class="ap-empty">Carregando artes...</p></div>`;
   $('#apBody [data-ap-back]').onclick=()=>{apView.subId=null;renderArtPicker()};
+  $('#apArtSearch').oninput=e=>{artQuery=folderQuery(e.target);renderApArts(sub)};
   renderApArts(sub);
 }
 function renderApFolders(){
@@ -2035,12 +2045,13 @@ async function renderApArts(cat){
   }
   if(apView.subId!==cat.id||!$('#apArts')) return; // saiu da pasta enquanto carregava
   const locked=cat.access==='premium'&&!artsUnlocked();
-  const arts=[...libArts[cat.id]].sort((a,b)=>b.created_at-a.created_at);
-  arts.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
+  const all=[...libArts[cat.id]], q=artSearchFor(cat.id);
+  all.forEach(a=>{libArtIndex[a.id]={name:a.name,access:cat.access}});
+  const arts=all.filter(a=>artMatches(a,q)).sort((a,b)=>b.created_at-a.created_at);
   $('#apArts').innerHTML=arts.map(a=>`<button type="button" class="ap-art${locked?' locked':''}" data-ap-use="${a.id}" title="${esc(a.name)}">
       <span class="ap-art-img"><img src="${thumbSrc(a)}" alt="" loading="lazy" draggable="false">${locked?'<span class="lock-badge">🔒</span>':''}</span>
       <span class="ap-art-name">${esc(a.name)}</span><span class="ap-art-cta">${locked?'Premium':'Usar arte'}</span></button>`).join('')
-    ||'<p class="ap-empty">Nenhuma arte nesta pasta ainda.</p>';
+    ||`<p class="ap-empty">${q&&all.length?'Nenhuma arte com esse nome nesta pasta.':'Nenhuma arte nesta pasta ainda.'}</p>`;
   $$('#apArts [data-ap-use]').forEach(b=>b.onclick=()=>locked?($('#apStatus').textContent='Essa arte é premium. Assine para usar.'):pickArt(b.dataset.apUse,b));
 }
 async function pickArt(id,btn){
