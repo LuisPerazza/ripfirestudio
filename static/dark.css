@@ -533,3 +533,7 @@ html[data-theme="dark"] body.is-cart .nav-btn,html[data-theme="dark"] body.is-ca
 
 :where(html[data-theme="dark"]) .o-label{background:#f2f2f2;color:#111}
 :where(html[data-theme="dark"]) .cart-label input{background:#1c1c1f;color:#f2f2f2;border-color:#3a3a40}
+
+:where(html[data-theme="dark"]) .cc-card{border-color:#3a3a40}
+:where(html[data-theme="dark"]) .cc-card select{background:#1c1c1f;color:#f2f2f2;border-color:#3a3a40}
+:where(html[data-theme="dark"]) .cc-result{border-top-color:#3a3a40}

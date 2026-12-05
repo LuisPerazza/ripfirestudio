@@ -2997,6 +2997,67 @@ async function showResetLink(url,whoLabel){
 }
 
 /* ---------- Custos ---------- */
+/* Calculadora do custo do metro: PET (rolo menos a perda) e cada tinta pelo
+   consumo (por dia, semana ou mês) dividido pelos metros impressos no período.
+   O CMYK são 4 cores: o consumo é por cor. O total vai para o campo do custo. */
+const CALC_DEFAULT={dias_mes:26,
+  textil:{m_dia:90,pet_preco:340,pet_m:100,pet_perda:10,branca_preco:180,branca_qtd:2,branca_per:'dia',cmyk_preco:180,cmyk_qtd:1},
+  uv:{m_dia:10,pet_preco:500,pet_m:100,pet_perda:10,branca_preco:190,branca_qtd:1,branca_per:'semana',verniz_preco:190,verniz_qtd:1,verniz_per:'semana',cmyk_preco:190,cmyk_qtd:1}};
+const CALC_TYPES=[
+  {id:'textil',name:'DTF Têxtil',target:'dtf_per_meter',inks:[['branca','Tinta branca']]},
+  {id:'uv',name:'DTF UV',target:'dtf_uv_per_meter',inks:[['branca','Tinta branca'],['verniz','Tinta verniz']]}];
+const PER_LABEL={dia:'por dia',semana:'por semana',mes:'por mês'};
+let costCalc=null;
+function calcCost(t){
+  const v=costCalc[t], dm=Number(costCalc.dias_mes)||26, md=Number(v.m_dia)||0;
+  const metersIn={dia:md, semana:md*dm*12/52, mes:md*dm};
+  const per=(cost,period)=>metersIn[period]>0?cost/metersIn[period]:0;
+  const useful=(Number(v.pet_m)||0)-(Number(v.pet_perda)||0);
+  const lines=[['PET',useful>0?(Number(v.pet_preco)||0)/useful:0]];
+  CALC_TYPES.find(x=>x.id===t).inks.forEach(([k,l])=>lines.push([l,per((Number(v[k+'_preco'])||0)*(Number(v[k+'_qtd'])||0),v[k+'_per']||'dia')]));
+  lines.push(['Tinta CMYK (4 cores)',per((Number(v.cmyk_preco)||0)*(Number(v.cmyk_qtd)||0)*4,'mes')]);
+  return {lines,total:lines.reduce((a,[,x])=>a+x,0)};
+}
+function renderCostCalc(){
+  const num=(path,val,suffix,step='0.01')=>`<div class="adm-money">${suffix==='R$'?'<i>R$</i>':''}<input type="number" min="0" step="${step}" data-calc="${path}" value="${val??''}">${suffix&&suffix!=='R$'?`<i>${suffix}</i>`:''}</div>`;
+  const perSel=(path,val)=>`<select data-calc="${path}">${Object.entries(PER_LABEL).map(([k,l])=>`<option value="${k}"${val===k?' selected':''}>${l}</option>`).join('')}</select>`;
+  $('#costCalc').innerHTML=`<h3 style="margin-top:22px">Calculadora do custo do metro</h3>
+    <p class="adm-note">Preencha preço e consumo: o custo do metro de cada um é calculado e vai para os campos de cima. Tinta: preço do litro (ou do frasco) e quantos vocês gastam no período. CMYK são 4 cores: informe quantos litros de <b>cada</b> cor vão por mês.</p>
+    <label class="cc-days"><span>Dias de trabalho por mês</span>${num('dias_mes',costCalc.dias_mes,'dias','1')}</label>
+    <div class="cc-grid">${CALC_TYPES.map(T=>{const v=costCalc[T.id]; return `<div class="cc-card" data-cc="${T.id}"><h4>${T.name}</h4>
+      <label><span>Metros bons impressos por dia</span>${num(T.id+'.m_dia',v.m_dia,'m','0.1')}</label>
+      <div class="cc-sub">Petfilm (PET)</div>
+      <div class="cc-row"><label><span>Preço do rolo</span>${num(T.id+'.pet_preco',v.pet_preco,'R$')}</label>
+        <label><span>Metros do rolo</span>${num(T.id+'.pet_m',v.pet_m,'m','0.1')}</label>
+        <label><span>Perda por rolo</span>${num(T.id+'.pet_perda',v.pet_perda,'m','0.1')}</label></div>
+      ${T.inks.map(([k,l])=>`<div class="cc-sub">${l}</div>
+      <div class="cc-row"><label><span>Preço do litro</span>${num(`${T.id}.${k}_preco`,v[k+'_preco'],'R$')}</label>
+        <label><span>Quantos litros</span>${num(`${T.id}.${k}_qtd`,v[k+'_qtd'],'L','0.1')}</label>
+        <label><span>Período</span>${perSel(`${T.id}.${k}_per`,v[k+'_per'])}</label></div>`).join('')}
+      <div class="cc-sub">Tinta CMYK (4 cores)</div>
+      <div class="cc-row"><label><span>Preço do litro</span>${num(T.id+'.cmyk_preco',v.cmyk_preco,'R$')}</label>
+        <label><span>Litros de cada cor por mês</span>${num(T.id+'.cmyk_qtd',v.cmyk_qtd,'L','0.1')}</label></div>
+      <div class="cc-result" data-ccres="${T.id}"></div></div>`;}).join('')}</div>`;
+  $$('#costCalc [data-calc]').forEach(el=>el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{
+    const [a,b]=el.dataset.calc.split('.'), val=el.tagName==='SELECT'?el.value:el.value;
+    if(b) costCalc[a][b]=val; else costCalc[a]=val;
+    updateCostCalc(true);
+  }));
+  updateCostCalc(false);
+}
+function updateCostCalc(fill){
+  const f=$('#costsForm').elements, price={textil:Number(f.dtf_price_per_m.value)||0, uv:Number(f.dtf_uv_price_per_m.value)||0};
+  CALC_TYPES.forEach(T=>{
+    const {lines,total}=calcCost(T.id), sale=price[T.id], prem=sale*(1-(ADM.premiumOff||0)/100);
+    if(fill) f[T.target].value=total.toFixed(2);
+    $(`[data-ccres="${T.id}"]`).innerHTML=`<table>${lines.map(([l,x])=>`<tr><td>${l}</td><td>${money(x)}/m</td></tr>`).join('')}
+      <tr class="cc-total"><td>Custo do metro</td><td>${money(total)}/m</td></tr>
+      ${sale?`<tr><td>Lucro vendendo a ${money(sale)}</td><td>${money(sale-total)}/m</td></tr>
+      <tr><td>Lucro no Premium (${money(prem)})</td><td>${money(prem-total)}/m</td></tr>`:''}</table>
+      ${!fill&&Math.abs((Number(f[T.target].value)||0)-total)>0.005?`<button type="button" class="adm-btn sm" data-ccuse="${T.id}">Usar ${money(total)} no custo do ${T.name}</button>`:''}`;
+  });
+  $$('#costCalc [data-ccuse]').forEach(b=>b.onclick=()=>updateCostCalc(true));
+}
 const COST_KEYS=['dtf_per_meter','dtf_uv_per_meter','fee_pix_pct','fee_boleto_fixed','fee_card_pct'];
 async function loadCosts(){
   let d; try{ d=await admFetch('/api/admin/costs'); }catch(e){ return stat('#costsStatus',e.message,false); }
@@ -3007,6 +3068,10 @@ async function loadCosts(){
   ADM.premiumOff=d.premium_dtf_discount||0; showDtfPremium();
   f.elements.dtf_price_per_m.oninput=showDtfPremium; f.elements.dtf_uv_price_per_m.oninput=showDtfPremium;
   $('#costsRoll').textContent=fmtCm(sheetWidthCm('DTF_ONLY')); $('#costsRollUv').textContent=fmtCm(sheetWidthCm('DTF_UV'));
+  const saved=d.cost_calc||{};
+  costCalc={dias_mes:saved.dias_mes??CALC_DEFAULT.dias_mes,
+    textil:{...CALC_DEFAULT.textil,...(saved.textil||{})}, uv:{...CALC_DEFAULT.uv,...(saved.uv||{})}};
+  renderCostCalc();
   const field=(label,attrs,val)=>`<label><span>${esc(label)}</span><div class="adm-money"><i>R$</i><input type="number" min="0" step="0.01" ${attrs} value="${val??''}"></div></label>`;
   $('#costsShirts').innerHTML=d.models.map(m=>m.fabrics
     ?m.fabrics.map(fb=>field(`${m.name} ${fb.name}`,`data-shirt="${m.id}" data-fabric="${fb.id}"`,fb.price)).join('')
@@ -3025,6 +3090,7 @@ async function saveCosts(ev){
   COST_KEYS.forEach(k=>body[k]=f.elements[k].value||0);
   body.dtf_price_per_m=f.elements.dtf_price_per_m.value;
   body.dtf_uv_price_per_m=f.elements.dtf_uv_price_per_m.value;
+  if(costCalc) body.cost_calc=costCalc;
   $$('#costsShirts [data-shirt]').forEach(i=>{
     const m=body.shirt_prices[i.dataset.shirt]||(body.shirt_prices[i.dataset.shirt]={});
     if(i.dataset.fabric) (m.fabrics||(m.fabrics=[])).push({id:i.dataset.fabric,price:i.value||0}); else m.price=i.value||0;

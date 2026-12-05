@@ -4337,8 +4337,31 @@ def order_cost(row: dict[str, Any], data: dict[str, Any], costs: dict[str, Any])
 
 @app.get("/api/admin/costs", dependencies=[Depends(require_admin)])
 def admin_get_costs() -> dict[str, Any]:
+    try:
+        calc = json.loads(get_setting("cost_calc") or "null")
+    except ValueError:
+        calc = None
     return {"costs": get_costs(), "models": shirt_models(), "dtf_price_per_m": dtf_price_per_m(),
-            "dtf_uv_price_per_m": dtf_uv_price_per_m(), "premium_dtf_discount": premium_dtf_discount()}
+            "dtf_uv_price_per_m": dtf_uv_price_per_m(), "premium_dtf_discount": premium_dtf_discount(),
+            "cost_calc": calc}
+
+
+def clean_cost_calc(raw: Any) -> dict[str, Any]:
+    """Números da calculadora de custo do metro (PET, tintas, consumo). Só guarda
+    o que a tela usa: chaves curtas, números de 0 a 1 milhão ou dia/semana/mes."""
+    def value(v: Any) -> Any:
+        if v in ("dia", "semana", "mes"):
+            return v
+        return _money_num(v, "custos")
+    out: dict[str, Any] = {}
+    for k, v in (raw or {}).items():
+        if not re.fullmatch(r"[a-z_]{1,20}", str(k)):
+            continue
+        if isinstance(v, dict):
+            out[k] = {kk: value(vv) for kk, vv in list(v.items())[:30] if re.fullmatch(r"[a-z_]{1,20}", str(kk))}
+        else:
+            out[k] = value(v)
+    return out
 
 
 def _money_num(v: Any, what: str = "valores") -> float:
@@ -4365,6 +4388,8 @@ def admin_save_costs(payload: dict[str, Any]) -> dict[str, Any]:
     if costs["fee_pix_pct"] > 100 or costs["fee_card_pct"] > 100:
         raise HTTPException(400, "A taxa vai de 0 a 100%.")
     set_setting("costs", json.dumps(costs))
+    if isinstance(payload.get("cost_calc"), dict):
+        set_setting("cost_calc", json.dumps(clean_cost_calc(payload["cost_calc"])))
     if payload.get("dtf_price_per_m") not in (None, ""):
         price = _money_num(payload["dtf_price_per_m"], "preços")
         if price <= 0:

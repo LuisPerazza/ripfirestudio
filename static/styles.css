@@ -943,3 +943,19 @@ button.profile-avatar:hover::after,button.profile-avatar:focus-visible::after{tr
 .o-label{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:6px;background:#1d1d1f;color:#fff;font-size:11px;font-weight:800;letter-spacing:.05em;vertical-align:middle}
 .o-label-edit{margin-left:4px;padding:1px 6px;border:1px dashed #b9b9b4;border-radius:6px;background:none;color:inherit;font-size:11px;cursor:pointer;opacity:.75;vertical-align:middle}
 .o-label-edit:hover{opacity:1}
+
+/* Calculadora do custo do metro (Admin > Custos) */
+.cost-calc .cc-days{display:inline-flex;flex-direction:column;gap:6px;margin:6px 0 14px;max-width:220px}
+.cc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.cc-card{border:1px solid #deded9;border-radius:14px;padding:16px}
+.cc-card h4{margin:0 0 10px;font-size:17px}
+.cc-card label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}
+.cc-card select{padding:9px 10px;border-radius:10px;border:1px solid #cfcfca;font:inherit}
+.cc-sub{margin:14px 0 6px;font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.04em;opacity:.75}
+.cc-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cc-result{margin-top:14px;border-top:1px solid #e6e6e1;padding-top:10px}
+.cc-result table{width:100%;border-collapse:collapse;font-size:13px}
+.cc-result td{padding:4px 0}.cc-result td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.cc-result .cc-total td{font-weight:800;font-size:15px;border-top:1px dashed #cfcfca;padding-top:8px}
+.cc-result .adm-btn{margin-top:10px}
+@media(max-width:560px){.cc-row{grid-template-columns:1fr 1fr}}
