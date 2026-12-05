@@ -3387,8 +3387,9 @@ function piecesInRect(x1,y1,x2,y2){
 function sheetWidthCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_width_cm)||29:Number(CONFIG.dtf_sheet_width_cm)||58.5}
 function sheetMinHeightCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_min_height_cm)||100:Number(CONFIG.dtf_sheet_min_height_cm)||200}
 
-// Chapa: 0,6 cm de margem nas bordas do rolo e 1 cm de espaço entre uma arte e outra.
-const GANG_EDGE=0.6, GANG_GAP=1.0;
+// Chapa: a arte pode ir até a borda do rolo (largura útil = rolo inteiro: 58,5
+// no Têxtil, 29 no UV), 0,6 cm de folga em cima e embaixo e 0,6 cm entre as artes.
+const GANG_EDGE_X=0, GANG_EDGE=0.6, GANG_GAP=0.6;
 function onGangUpload(e){
   const f=e.target.files[0];
   if(f) handleGangFile(f);
@@ -3591,8 +3592,8 @@ function addGangImage(){
 /* Nova imagem sempre entra no final da fila (embaixo das já colocadas),
    sem reorganizar o que o cliente já posicionou/girou/esticou. */
 function appendGangPieces(it){
-  const width=sheetWidthCm(), E=GANG_EDGE, G=GANG_GAP;
-  const startY=gangPieces.length?gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0)+G:E;
+  const width=sheetWidthCm(), E=GANG_EDGE_X, G=GANG_GAP;
+  const startY=gangPieces.length?gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0)+G:GANG_EDGE;
   let x=E, y=startY, shelfH=0;
   // Mais larga que o rolo: entra deitada (igual ao packGangSheet).
   let w=it.wCm, h=it.hCm, angle=0;
@@ -3632,7 +3633,7 @@ function updateGangUsage(){
    A medida é a mesma da chapa: esticar uma peça na chapa muda a medida da arte
    (e de todas as cópias dela), e mudar aqui muda as peças na chapa. */
 const r1=v=>Math.round(Number(v)*10)/10;
-const gangMaxW=()=>sheetWidthCm()-2*GANG_EDGE; // largura do rolo menos a margem dos dois lados
+const gangMaxW=()=>sheetWidthCm()-2*GANG_EDGE_X; // largura útil = largura do rolo
 function pieceUnrotated(p){ const odd=(p.angle||0)%180===90; return odd?{w:p.hCm,h:p.wCm}:{w:p.wCm,h:p.hCm}; }
 function applyItemSizeToPieces(it,except){
   gangPieces.filter(o=>o.itemId===it.id&&o!==except).forEach(o=>{
@@ -3706,7 +3707,7 @@ function renderGangList(){
    lado e embaixo das outras, e pode deitar (90°) quando isso economiza chapa.
    Testa algumas ordens (mais alta, maior área, maior lado...) e fica com a
    que der a chapa mais curta. rotate=false mantém todas em pé. */
-function packPieces(list,W,gap,rotate,edge=GANG_EDGE){
+function packPieces(list,W,gap,rotate,edge=GANG_EDGE_X,top=GANG_EDGE){
   // Origem em (margem,margem); cada peça leva o espaço entre artes à direita e
   // embaixo (a área tem esse espaço a mais pra última da linha encostar na margem).
   const U=W-2*edge, BW=U+gap;
@@ -3727,7 +3728,7 @@ function packPieces(list,W,gap,rotate,edge=GANG_EDGE){
       }
     }
     if(!best) return null;
-    placed.push({...p,xCm:best.x+edge,yCm:best.y+edge,wCm:best.w-gap,hCm:best.h-gap,angle:((p.baseAngle||0)+best.angle)%180});
+    placed.push({...p,xCm:best.x+edge,yCm:best.y+top,wCm:best.w-gap,hCm:best.h-gap,angle:((p.baseAngle||0)+best.angle)%180});
     // Corta os espaços livres que a peça ocupou (MaxRects).
     const r=best, next=[];
     for(const f of free){
@@ -3743,9 +3744,9 @@ function packPieces(list,W,gap,rotate,edge=GANG_EDGE){
   return placed;
 }
 // O jeito antigo (prateleiras): reserva para chapas com muitas peças.
-function packShelves(pieces,width,gap,edge=GANG_EDGE){
+function packShelves(pieces,width,gap,edge=GANG_EDGE_X,top=GANG_EDGE){
   pieces=[...pieces].sort((a,b)=>b.hCm-a.hCm);
-  let x=edge, y=edge, shelfH=0;
+  let x=edge, y=top, shelfH=0;
   return pieces.map(p=>{
     let w=p.wCm, h=p.hCm, angle=0;
     if(w>width-2*edge && h<=width-2*edge){ [w,h]=[h,w]; angle=90; }
