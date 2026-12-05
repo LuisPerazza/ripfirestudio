@@ -330,6 +330,9 @@ def init_db():
         if "internal" not in customer_cols:
             # Conta interna (produção da Ripfire): pedidos aprovados sem cobrança (payment_ref INTERNO).
             con.execute("ALTER TABLE customers ADD COLUMN internal INTEGER NOT NULL DEFAULT 0")
+        if "username" not in customer_cols:
+            # Nome de usuário para entrar sem e-mail (contas internas, ex.: ProducaoRF).
+            con.execute("ALTER TABLE customers ADD COLUMN username TEXT NOT NULL DEFAULT ''")
 
         cols ={r["name"] for r in con.execute("PRAGMA table_info(orders)").fetchall()}
         if "payment_status" not in cols:
@@ -2060,11 +2063,20 @@ def register_customer(payload: CustomerRegister, request: Request) -> dict[str, 
 
 @app.post("/api/auth/login")
 def login_customer(payload: CustomerLogin, request: Request) -> dict[str, Any]:
+    """Entra com e-mail, ou com nome de usuário (só contas que têm um, como as
+    internas). Sem "@" e sem conta com esse usuário, responde 404 "staff": a tela
+    tenta então o login da equipe (Admin)."""
     email = payload.email.strip().lower()
+    if "@" not in email:
+        with db() as con:
+            row = con.execute("SELECT * FROM customers WHERE username<>'' AND lower(username)=?", (email,)).fetchone()
+        if not row:
+            raise HTTPException(404, "staff")
     fail_keys = [f"login-ip:{client_ip(request)}", f"login-email:{email[:200]}"]
     login_guard(fail_keys)
-    with db() as con:
-        row = con.execute("SELECT * FROM customers WHERE email=?", (email,)).fetchone()
+    if "@" in email:
+        with db() as con:
+            row = con.execute("SELECT * FROM customers WHERE email=?", (email,)).fetchone()
     # E-mail inexistente também passa pelo hash: mesmo tempo de resposta.
     ok = verify_password(payload.password, row["password_hash"] if row and row["password_hash"] else _DUMMY_HASH)
     if not row or not row["password_hash"] or not ok:

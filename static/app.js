@@ -404,14 +404,13 @@ async function submitReset(){
 }
 async function submitLogin(){
   const email=$('#loginEmail').value.trim(), password=$('#loginPassword').value;
-  if(!email||!password) return stat('#authStatus','Preencha e-mail e senha.',false);
-  if(!email.includes('@')){
-    try{ await submitStaffLogin(email,password); }catch(e){ stat('#authStatus',e.message,false); }
-    return;
-  }
+  if(!email||!password) return stat('#authStatus','Preencha e-mail (ou usuário) e senha.',false);
   try{
+    // Sem "@": pode ser conta de cliente com nome de usuário (ex.: ProducaoRF);
+    // se não for, o servidor responde 404 e vale o login da equipe.
     const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});
     const d=await r.json().catch(()=>({}));
+    if(!email.includes('@')&&r.status===404){ await submitStaffLogin(email,password); return; }
     if(!r.ok) throw new Error(d.detail||'Erro ao entrar.');
     currentCustomer=d; saveCustomerToStorage(); renderAccountBoxes();
     stat('#authStatus','Login realizado!',true);
