@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 from html import escape as html_escape
 import json
 import os
@@ -1872,6 +1873,19 @@ SLEEVES_ENABLED = False
 
 # Sem /docs e /openapi.json: no site publicado eles listariam todas as rotas
 # (inclusive as de admin) pra qualquer visitante.
+class _QuietHealthCheck(logging.Filter):
+    """Tira do registro a checagem de saúde do Render (GET /api/config a cada 5 s,
+    vinda da rede interna 10.x): eram ~17 mil linhas por dia escondendo os erros.
+    Quem abre o site (IP de fora) continua aparecendo."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args if isinstance(record.args, tuple) else ()
+        if len(args) >= 3 and str(args[2]).startswith("/api/config"):
+            return not str(args[0]).startswith(("10.", "127."))
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietHealthCheck())
+
 app = FastAPI(title="Ripfire Studio Local", version="2.0.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 MEDIA_ROOT = (BASE / "media").resolve()
@@ -1970,12 +1984,28 @@ def media_file(file_path: str):
     return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def index():
+    # HEAD: monitores de "site no ar" (UptimeRobot etc.) perguntam com HEAD; antes
+    # recebiam 405 e achariam que o site caiu.
     # no-cache: o navegador sempre confere se a página mudou. Sem isso ele
     # reaproveitava um index.html antigo junto com um app.js novo e as
     # abas de lado da camisa paravam de funcionar.
     return FileResponse(BASE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+ROBOTS_TXT = """User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /media/
+"""
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots_txt():
+    # Buscadores (Google etc.) pedem isto; antes dava 404. Página e termos podem ser
+    # indexados; as rotas internas (/api) e os arquivos enviados (/media) não.
+    return Response(ROBOTS_TXT, media_type="text/plain", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -5265,7 +5295,7 @@ def plaintext_admin_users() -> list[str]:
 # servidor recusar a subir, dizendo qual é: nada fica público sem querer.
 PUBLIC_ROUTES = {
     # Páginas do site
-    ("GET", "/"), ("GET", "/favicon.ico"), ("GET", "/privacidade"), ("GET", "/termos"),
+    ("GET", "/"), ("HEAD", "/"), ("GET", "/favicon.ico"), ("GET", "/robots.txt"), ("GET", "/privacidade"), ("GET", "/termos"),
     ("GET", "/reembolso"), ("GET", "/lgpd"),
     # Vitrine (o que qualquer visitante vê)
     ("GET", "/api/config"), ("GET", "/api/artworks"), ("GET", "/api/shirt-mockups"), ("GET", "/api/library"),
