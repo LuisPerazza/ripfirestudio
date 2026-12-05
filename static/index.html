@@ -66,11 +66,12 @@
         <h2>Tipo de Produto</h2>
         <label for="saleType">Modalidade</label>
         <select id="saleType">
-          <option value="DTF_ONLY">Somente DTF</option>
+          <option value="DTF_ONLY">DTF Têxtil</option>
+          <option value="DTF_UV">DTF UV</option>
           <!-- Desativado por enquanto. Para reativar, tire este comentário e remova
                "DTF_PLUS_SHIRT" de DISABLED_SALE_TYPES no app.py.
           <option value="DTF_PLUS_SHIRT">DTF + Camiseta</option> -->
-          <option value="FINISHED_SHIRT">Camiseta pronta</option>
+          <option value="FINISHED_SHIRT">Camisa Personalizada</option>
         </select>
         <div id="shirtOptions" class="shirt-only">
           <label id="modelLabel">Modelo</label>
@@ -462,7 +463,8 @@
           <h3>Quanto custa produzir</h3>
           <p class="adm-note">Com esses valores o painel calcula o custo e o lucro de cada pedido pago.</p>
           <div class="adm-cost-grid">
-            <label><span>Impressão DTF por metro de rolo</span><div class="adm-money"><i>R$</i><input name="dtf_per_meter" autocomplete="off" type="number" min="0" step="0.01"></div><small>Filme, tinta e pó de 1 metro (rolo de <b id="costsRoll"></b> cm).</small></label>
+            <label><span>Impressão DTF Têxtil por metro de rolo</span><div class="adm-money"><i>R$</i><input name="dtf_per_meter" autocomplete="off" type="number" min="0" step="0.01"></div><small>Filme, tinta e pó de 1 metro (rolo de <b id="costsRoll"></b> cm).</small></label>
+            <label><span>Impressão DTF UV por metro de rolo</span><div class="adm-money"><i>R$</i><input name="dtf_uv_per_meter" autocomplete="off" type="number" min="0" step="0.01"></div><small>Filme e tinta UV de 1 metro (rolo de <b id="costsRollUv"></b> cm).</small></label>
           </div>
           <h3 style="margin-top:22px">Taxas do Mercado Pago</h3>
           <p class="adm-note">Recebimento na hora. O site sabe por qual meio cada cliente pagou e usa a taxa certa. Pedido marcado como pago à mão (pago por fora) fica sem taxa.</p>
@@ -472,11 +474,12 @@
             <label><span>Cartão e saldo Mercado Pago</span><div class="adm-money"><input name="fee_card_pct" autocomplete="off" type="number" min="0" max="100" step="0.01"><i>%</i></div></label>
           </div>
           <h3 style="margin-top:22px">Preço de venda do DTF</h3>
-          <p class="adm-note">Quanto o cliente paga no Somente DTF, por metro de chapa (o custo de cima é o que você gasta pra imprimir).</p>
+          <p class="adm-note">Quanto o cliente paga por metro de chapa (o custo de cima é o que você gasta pra imprimir).</p>
           <div class="adm-cost-grid">
-            <label><span>Metro do DTF (cliente normal)</span><div class="adm-money"><i>R$</i><input name="dtf_price_per_m" autocomplete="off" type="number" min="0.01" step="0.01"></div><small id="dtfPremiumPrice"></small></label>
+            <label><span>Metro do DTF Têxtil (cliente normal)</span><div class="adm-money"><i>R$</i><input name="dtf_price_per_m" autocomplete="off" type="number" min="0.01" step="0.01"></div><small id="dtfPremiumPrice"></small></label>
+            <label><span>Metro do DTF UV (cliente normal)</span><div class="adm-money"><i>R$</i><input name="dtf_uv_price_per_m" autocomplete="off" type="number" min="0.01" step="0.01"></div><small id="dtfUvPremiumPrice"></small></label>
           </div>
-          <h3 style="margin-top:22px">Preço de venda da camiseta pronta</h3>
+          <h3 style="margin-top:22px">Preço de venda da Camisa Personalizada</h3>
           <p class="adm-note">Quanto o cliente paga por peça, já estampada. Muda na hora no site.</p>
           <div id="costsShirts" class="adm-cost-grid"></div>
           <button type="submit" class="primary">Salvar</button>
@@ -484,8 +487,8 @@
         </form>
         <div class="adm-card"><h3>Como o cálculo é feito</h3>
           <ul class="adm-list">
-            <li><b>Somente DTF:</b> metros da chapa × custo do metro.</li>
-            <li><b>Camiseta pronta:</b> por peça, DTF pela área das artes (área ÷ largura do rolo × custo do metro).</li>
+            <li><b>DTF Têxtil e DTF UV:</b> metros da chapa × custo do metro de cada um.</li>
+            <li><b>Camisa Personalizada:</b> por peça, DTF pela área das artes (área ÷ largura do rolo × custo do metro).</li>
             <li><b>Todos:</b> + taxa do Mercado Pago pelo meio de pagamento (Pix e cartão em % do total; boleto valor fixo).</li>
             <li><b>Premium:</b> só a taxa do pagamento.</li>
           </ul></div>
@@ -765,7 +768,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=112"></script>
+<script src="/static/app.js?v=113"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

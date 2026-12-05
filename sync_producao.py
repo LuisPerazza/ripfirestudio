@@ -5,10 +5,11 @@ PC. Este programa roda no PC da produção (ou em qualquer PC que enxergue a
 pasta de rede da impressora), olha o site a cada minuto e, quando um pedido é
 pago, monta a pasta de impressão.
 
-Somente DTF fica assim:
+DTF Têxtil e DTF UV ficam assim (o UV leva "_UV" no nome):
 
     <pasta de produção>\\<Nome do cliente>\\<AAAA-MM-DD>\\
         261024-0001_CHAPA_58,5x120cm.png       a chapa como o cliente montou
+        261024-0002_UV_CHAPA_29x100cm.png      chapa de DTF UV
         261024-0001_ARTE_01_logo_10x12cm_3un.png  cada arte, no tamanho escolhido
         261024-0001_ARTE_02_...
         261024-0001_DADOS_DO_PEDIDO.txt        cliente, artes e valor cobrado
@@ -373,7 +374,7 @@ def order_text(order: dict, data: dict, sheet_name: str, arts: list[tuple[dict, 
     when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(order["created_at"])))
     total_qty = sum(int(s.get("qty") or 0) for s, _ in arts)
     lines = [
-        f"PEDIDO {order['order_number']} - SOMENTE DTF",
+        f"PEDIDO {order['order_number']} - {'DTF UV' if order.get('sale_type') == 'DTF_UV' else 'DTF TÊXTIL'}",
         *([f"Etiqueta: {data['label']}"] if data.get("label") else []),
         f"Data do pedido: {when}",
         "Pagamento: aprovado" + (f" (Mercado Pago {order['payment_ref']})" if order.get("payment_ref") else ""),
@@ -428,7 +429,7 @@ def build_dtf_order(site: Site, order: dict, target_root: Path) -> Path:
                 (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".pdf")]
         originals.append(hits[0] if hits else None)
     fmt = output_format([p for p in originals if p])
-    num = file_prefix(order)
+    num = file_prefix(order) + ("_UV" if order.get("sale_type") == "DTF_UV" else "")
     design = data.get("design") or {}
 
     sheet_src = next((p for p in raw.glob("ARTE_PRODUCAO.*")), None)
@@ -493,7 +494,7 @@ def free_banner(order: dict) -> str:
 
 SIDE_LABEL = {"FRENTE": "Frente", "COSTAS": "Costas", "MANGA_DIREITA": "Manga direita",
               "MANGA_ESQUERDA": "Manga esquerda"}
-SALE_LABEL = {"FINISHED_SHIRT": "CAMISETA PRONTA", "DTF_PLUS_SHIRT": "DTF + CAMISETA"}
+SALE_LABEL = {"FINISHED_SHIRT": "CAMISA PERSONALIZADA", "DTF_PLUS_SHIRT": "DTF + CAMISETA"}
 _site_config: dict = {}
 
 
@@ -805,7 +806,7 @@ def run(once: bool):
             for o in sorted(pending, key=lambda o: o["created_at"]):
                 log(f"Pedido {o['order_number']} ({o['customer_name']}) pago: baixando...")
                 try:
-                    if o["sale_type"] == "DTF_ONLY":
+                    if o["sale_type"] in ("DTF_ONLY", "DTF_UV"):
                         where = build_dtf_order(site, o, target)
                     elif o["sale_type"] in SALE_LABEL:
                         where = build_shirt_order(site, o, target)

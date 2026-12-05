@@ -611,13 +611,27 @@ function bind(){
   bindMockupBoxDrag();
   ['mockupX','mockupY','mockupW','mockupH'].forEach(id=>$('#'+id).oninput=updateMockupPreviewBox);
 }
+// Chapas montadas no editor: DTF Têxtil (rolo de 58,5 cm) e DTF UV (rolo de 29 cm).
+const SHEET_TYPES=['DTF_ONLY','DTF_UV'];
+function isSheetType(t){return SHEET_TYPES.includes(t)}
+var lastSheet='DTF_ONLY'; // a chapa da tela segue o último tipo de chapa escolhido
+function sheetType(){const v=$('#saleType')?.value; return isSheetType(v)?v:lastSheet}
 function toggleSale(){
-  const isGang = $('#saleType').value === 'DTF_ONLY';
+  const t=$('#saleType').value, isGang=isSheetType(t);
   $('#editorLayout').classList.toggle('gang-mode', isGang);
   $$('.shirt-only').forEach(el=>el.style.display = isGang ? 'none' : 'block');
   $$('.gang-only').forEach(el=>el.style.display = isGang ? 'block' : 'none');
-  if(isGang) renderGangCanvas();
+  if(isGang){ if(t!==lastSheet){ lastSheet=t; fitGangToRoll(); } renderGangCanvas(); }
   else positionPrintArea();
+}
+// Trocou entre DTF Têxtil e DTF UV: o rolo muda de largura. Arte mais larga que
+// o rolo novo diminui (mantendo a proporção) e a chapa é montada de novo.
+function fitGangToRoll(){
+  const max=gangMaxW(); let shrunk=0;
+  gangItems.forEach(it=>{ if(it.wCm>max){ const r=it.hCm/it.wCm; it.wCm=r1(max); it.hCm=r1(max*r); shrunk++; } });
+  if(gangItems.length){ renderGangList(); autoArrangeGang(false); }
+  else gangHeightCm=sheetMinHeightCm();
+  stat('#checkoutStatusGang',shrunk?`${plural(shrunk,'arte diminuída','artes diminuídas')} para caber no rolo de ${fmtCm(sheetWidthCm())} cm.`:'',true);
 }
 // Malha (só modelos com mais de uma, ex.: Regular Cotton / Algodão), cada uma com seu preço.
 function renderFabrics(){
@@ -652,7 +666,7 @@ const sizeQty=i=>Math.max(0,Math.floor(Number(i.value)||0));
 function shirtQty(){return $$('#sizeGrid input').reduce((a,i)=>a+sizeQty(i),0)}
 function updatePrice(){
   if(!CONFIG)return;
-  const dtf=$('#saleType').value==='DTF_ONLY', off=dtf?premiumDtfOff():0;
+  const dtf=isSheetType($('#saleType').value), off=dtf?premiumDtfOff():0;
   $('#priceNote').hidden=!off; $('#priceNote').textContent=off?`★ Premium: ${off}% de desconto no metro`:'';
   if(dtf){$('#priceTotal').textContent=money(calcGangTotal());return}
   $('#priceTotal').textContent=money(calcTotal());
@@ -1549,7 +1563,7 @@ function renderCart(){
   $('#cartKeepNote').textContent=d.items.length?`Os itens ficam guardados por ${d.keep_days||15} dias. O pagamento é um só, pelo Mercado Pago, e todos os itens entram juntos na produção.`:'';
   $('#cartItems').innerHTML=cartUploads.map(cartUploadHtml).join('')+d.items.map(o=>{
     const lines=[];
-    if(o.sale_type==='DTF_ONLY') o.sources.forEach(s=>lines.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
+    if(isSheetType(o.sale_type)) o.sources.forEach(s=>lines.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
     else Object.entries(o.art_sizes||{}).forEach(([s,a])=>lines.push(`${SIDE_NAMES[s]}: ${fmtCm(a.w)} × ${fmtCm(a.h)} cm`));
     o.premium_arts.forEach(n=>lines.push(`Arte premium "${esc(n)}"`));
     return `<article class="p-order cart-item">
@@ -1943,7 +1957,8 @@ async function downloadLibraryArt(id,btn,name){
 // Leva a arte original pro editor. premiumId fica nas fontes do pedido ("Minha conta" mostra a arte premium usada).
 async function useLibraryArt(ref,btn){
   if(!currentCustomer&&!staffArts()) return openAuthModal();
-  const [id,saleType]=ref.split(':'), info=libArtIndex[id]||{name:'Arte',access:'free'};
+  let [id,saleType]=ref.split(':'); const info=libArtIndex[id]||{name:'Arte',access:'free'};
+  if(saleType==='DTF_ONLY') saleType=lastSheet; // "No DTF" vai pra chapa que a pessoa está montando (Têxtil ou UV)
   btn.disabled=true;
   try{
     const blob=await fetchDigitalBlob(`/api/library/arts/${id}/file`), dpi=await artDpi(blob);
@@ -1951,7 +1966,7 @@ async function useLibraryArt(ref,btn){
     const premiumId=info.access==='premium'?id:null;
     tab('editor');
     $('#saleType').value=saleType; toggleSale(); updatePrice();
-    if(saleType==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId,{dpi});
+    if(isSheetType(saleType)) handleGangImageURL(url,info.name,premiumId,{dpi});
     else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA',null,{dpi})).premiumId=premiumId;
   }catch(e){ alert(e.message); }
   finally{ btn.disabled=false; }
@@ -1965,7 +1980,7 @@ async function openArtPicker(){
   const dlg=$('#artPickerModal');
   // Reabre no mesmo lado e na mesma pasta da última arte escolhida.
   $('#apStatus').textContent='';
-  const dtf=$('#saleType').value==='DTF_ONLY';
+  const dtf=isSheetType($('#saleType').value);
   $('#apSubtitle').textContent=dtf?'Escolha uma arte e ela entra na sua chapa de DTF.':'Escolha uma arte e ela vai direto pra sua camisa.';
   renderArtPicker();
   if(!dlg.open) dlg.showModal();
@@ -2027,7 +2042,7 @@ async function pickArt(id,btn){
   try{
     const blob=await fetchDigitalBlob(`/api/library/arts/${id}/file`), dpi=await artDpi(blob);
     const url=URL.createObjectURL(blob);
-    if($('#saleType').value==='DTF_ONLY') handleGangImageURL(url,info.name,premiumId,{dpi});
+    if(isSheetType($('#saleType').value)) handleGangImageURL(url,info.name,premiumId,{dpi});
     else (await addImage(url,premiumId?'PREMIUM':'BIBLIOTECA',null,{dpi})).premiumId=premiumId;
     $('#artPickerModal').close();
   }catch(e){ $('#apStatus').textContent=e.message; }
@@ -2049,7 +2064,7 @@ async function deleteLibraryArt(id){
 
 /* ============ Minha conta (perfil do cliente) ============ */
 let profileData=null, profileView='overview', profilePremiumNotice=null;
-const ORDER_TYPES={FINISHED_SHIRT:'Camisa pronta',DTF_PLUS_SHIRT:'DTF + camisa',DTF_ONLY:'Somente DTF',PREMIUM_SUB:'Premium',DIGITAL_ART:'Arte digital'};
+const ORDER_TYPES={FINISHED_SHIRT:'Camisa Personalizada',DTF_PLUS_SHIRT:'DTF + camisa',DTF_ONLY:'DTF Têxtil',DTF_UV:'DTF UV',PREMIUM_SUB:'Premium',DIGITAL_ART:'Arte digital'};
 const SIDE_NAMES={FRONT:'Frente',BACK:'Costas',SLEEVE_R:'Manga direita',SLEEVE_L:'Manga esquerda'};
 const MONTHS=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const fmtDate=ts=>new Date(ts*1000).toLocaleDateString('pt-BR');
@@ -2103,7 +2118,7 @@ function renderProfile(){
 }
 function orderIcon(o){
   if(o.sale_type==='PREMIUM_SUB') return '<span class="o-star">★</span>';
-  if(o.sale_type==='DTF_ONLY') return '<svg viewBox="0 0 100 100"><rect x="18" y="8" width="64" height="84" rx="4" fill="#fff" stroke="#d6d6d6"/><rect x="24" y="14" width="22" height="18" rx="2" fill="#9b59b6"/><rect x="50" y="14" width="26" height="18" rx="2" fill="#c39bd3"/><rect x="24" y="36" width="34" height="22" rx="2" fill="#7d3f9a"/><rect x="62" y="36" width="14" height="22" rx="2" fill="#b9b9b9"/></svg>';
+  if(isSheetType(o.sale_type)) return '<svg viewBox="0 0 100 100"><rect x="18" y="8" width="64" height="84" rx="4" fill="#fff" stroke="#d6d6d6"/><rect x="24" y="14" width="22" height="18" rx="2" fill="#9b59b6"/><rect x="50" y="14" width="26" height="18" rx="2" fill="#c39bd3"/><rect x="24" y="36" width="34" height="22" rx="2" fill="#7d3f9a"/><rect x="62" y="36" width="14" height="22" rx="2" fill="#b9b9b9"/></svg>';
   const fill=SHIRT_COLOR_HEX[o.product?.color]||'#1b1b1b';
   return `<svg viewBox="0 0 100 100"><path d="M30 10 L40 6 Q50 14 60 6 L70 10 L90 24 L82 38 L74 33 L74 94 L26 94 L26 33 L18 38 L10 24 Z" fill="${fill}" stroke="#bdbdbd" stroke-width="1"/><rect x="38" y="34" width="24" height="26" rx="2" fill="#9b59b6"/></svg>`;
 }
@@ -2111,7 +2126,7 @@ function orderSizes(o){return Object.entries(o.product?.sizes||{}).filter(([,q])
 function orderSummary(o){
   const date=fmtDate(o.created_at);
   if(o.sale_type==='PREMIUM_SUB') return `${date} · ${o.premium_days||30} dias de acesso a todas as artes premium`;
-  if(o.sale_type==='DTF_ONLY'){
+  if(isSheetType(o.sale_type)){
     const n=o.sources.length, qty=o.sources.reduce((a,s)=>a+(Number(s.qty)||0),0);
     return `${date}${o.sheet?` · chapa ${fmtCm(o.sheet.w)} × ${fmtCm(o.sheet.h)} cm`:''} · ${n} ${n===1?'arte':'artes'}, ${qty} ${qty===1?'peça':'peças'}`;
   }
@@ -2187,7 +2202,7 @@ async function toggleOrderDetail(btn){
   if(box.hidden||box.dataset.ready) return;
   box.dataset.ready='1';
   const items=[];
-  if(o.sale_type==='DTF_ONLY') o.sources.forEach(s=>items.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
+  if(isSheetType(o.sale_type)) o.sources.forEach(s=>items.push(`${esc(s.name||'Sem título')} · ${fmtCm(s.width_cm)} × ${fmtCm(s.height_cm)} cm · ${esc(s.qty)} ${Number(s.qty)===1?'peça':'peças'}`));
   else{
     Object.entries(o.art_sizes).forEach(([s,a])=>{if(!o.placements.includes(s))items.push(`${SIDE_NAMES[s]}: ${fmtCm(a.w)} × ${fmtCm(a.h)} cm`)});
     const sizes=orderSizes(o);
@@ -2649,7 +2664,7 @@ async function loadOrders(){
 }
 function orderLine(o){
   const d=o.data||{}, p=d.product||{};
-  if(o.sale_type==='DTF_ONLY'){const a=d.production_art||{}, dpi=Number(CONFIG.dpi)||300;
+  if(isSheetType(o.sale_type)){const a=d.production_art||{}, dpi=Number(CONFIG.dpi)||300;
     return a.height_px?`chapa ${fmtCm(a.height_px/dpi*2.54)} cm · ${(d.sources||[]).length} arte(s)`:'chapa';}
   if(o.sale_type==='PREMIUM_SUB') return `${d.premium_days||30} dias`;
   const sizes=Object.entries(p.sizes||{}).filter(([,q])=>q>0).map(([s,q])=>`${s}×${q}`).join(' ');
@@ -2982,35 +2997,40 @@ async function showResetLink(url,whoLabel){
 }
 
 /* ---------- Custos ---------- */
-const COST_KEYS=['dtf_per_meter','fee_pix_pct','fee_boleto_fixed','fee_card_pct'];
+const COST_KEYS=['dtf_per_meter','dtf_uv_per_meter','fee_pix_pct','fee_boleto_fixed','fee_card_pct'];
 async function loadCosts(){
   let d; try{ d=await admFetch('/api/admin/costs'); }catch(e){ return stat('#costsStatus',e.message,false); }
   const f=$('#costsForm');
   COST_KEYS.forEach(k=>f.elements[k].value=d.costs[k]??'');
   f.elements.dtf_price_per_m.value=d.dtf_price_per_m??'';
+  f.elements.dtf_uv_price_per_m.value=d.dtf_uv_price_per_m??'';
   ADM.premiumOff=d.premium_dtf_discount||0; showDtfPremium();
-  f.elements.dtf_price_per_m.oninput=showDtfPremium;
-  $('#costsRoll').textContent=fmtCm(sheetWidthCm());
+  f.elements.dtf_price_per_m.oninput=showDtfPremium; f.elements.dtf_uv_price_per_m.oninput=showDtfPremium;
+  $('#costsRoll').textContent=fmtCm(sheetWidthCm('DTF_ONLY')); $('#costsRollUv').textContent=fmtCm(sheetWidthCm('DTF_UV'));
   const field=(label,attrs,val)=>`<label><span>${esc(label)}</span><div class="adm-money"><i>R$</i><input type="number" min="0" step="0.01" ${attrs} value="${val??''}"></div></label>`;
   $('#costsShirts').innerHTML=d.models.map(m=>m.fabrics
     ?m.fabrics.map(fb=>field(`${m.name} ${fb.name}`,`data-shirt="${m.id}" data-fabric="${fb.id}"`,fb.price)).join('')
     :field(m.name,`data-shirt="${m.id}"`,m.price)).join('');
 }
 function showDtfPremium(){
-  const v=Number($('#costsForm').elements.dtf_price_per_m.value)||0;
-  $('#dtfPremiumPrice').textContent=v?`Premium paga ${money(v*(1-(ADM.premiumOff||0)/100))} (${ADM.premiumOff||0}% de desconto).`:'';
+  const f=$('#costsForm').elements, off=ADM.premiumOff||0;
+  [['dtf_price_per_m','#dtfPremiumPrice'],['dtf_uv_price_per_m','#dtfUvPremiumPrice']].forEach(([k,sel])=>{
+    const v=Number(f[k].value)||0;
+    $(sel).textContent=v?`Premium paga ${money(v*(1-off/100))} (${off}% de desconto).`:'';
+  });
 }
 async function saveCosts(ev){
   ev.preventDefault();
   const f=ev.currentTarget, body={shirt_prices:{}};
   COST_KEYS.forEach(k=>body[k]=f.elements[k].value||0);
   body.dtf_price_per_m=f.elements.dtf_price_per_m.value;
+  body.dtf_uv_price_per_m=f.elements.dtf_uv_price_per_m.value;
   $$('#costsShirts [data-shirt]').forEach(i=>{
     const m=body.shirt_prices[i.dataset.shirt]||(body.shirt_prices[i.dataset.shirt]={});
     if(i.dataset.fabric) (m.fabrics||(m.fabrics=[])).push({id:i.dataset.fabric,price:i.value||0}); else m.price=i.value||0;
   });
   try{ const d=await admFetch('/api/admin/costs',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    CONFIG.shirt_models=d.models; CONFIG.pricing={...CONFIG.pricing,dtf_price_per_m:d.dtf_price_per_m}; if(typeof updatePrice==='function') updatePrice();
+    CONFIG.shirt_models=d.models; CONFIG.pricing={...CONFIG.pricing,dtf_price_per_m:d.dtf_price_per_m,dtf_uv_price_per_m:d.dtf_uv_price_per_m}; if(typeof updatePrice==='function') updatePrice();
     stat('#costsStatus','Salvo. O painel e os preços do site já usam os valores novos.',true); ADM.dash=null; }
   catch(e){ stat('#costsStatus',e.message,false); }
 }
@@ -3294,8 +3314,8 @@ function piecesInRect(x1,y1,x2,y2){
   return gangPieces.filter(p=>p.xCm<rx2 && p.xCm+p.wCm>rx1 && p.yCm<ry2 && p.yCm+p.hCm>ry1);
 }
 
-function sheetWidthCm(){return Number(CONFIG.dtf_sheet_width_cm)||58.5}
-function sheetMinHeightCm(){return Number(CONFIG.dtf_sheet_min_height_cm)||200}
+function sheetWidthCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_width_cm)||29:Number(CONFIG.dtf_sheet_width_cm)||58.5}
+function sheetMinHeightCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_min_height_cm)||100:Number(CONFIG.dtf_sheet_min_height_cm)||200}
 
 function onGangUpload(e){
   const f=e.target.files[0];
@@ -3701,7 +3721,7 @@ const premiumDtfOff=()=>hasPremium()?Number(CONFIG.premium_dtf_discount)||0:0;
 function calcGangTotal(){
   if(!CONFIG||!gangPieces.length)return 0; // chapa vazia não tem preço (antes já mostrava o mínimo de 2 m)
   const meters=(gangHeightCm||0)/100;
-  const pricePerM=Number(CONFIG.pricing&&CONFIG.pricing.dtf_price_per_m)||50; // um preço só por metro
+  const pr=CONFIG.pricing||{}, pricePerM=Number(sheetType()==='DTF_UV'?pr.dtf_uv_price_per_m:pr.dtf_price_per_m)||50; // um preço só por metro
   return Math.max(meters,0.1)*pricePerM*(1-premiumDtfOff()/100);
 }
 function renderGangRulers(){
@@ -4042,7 +4062,7 @@ async function createGangOrder(){
   const dims=gangSheetDims(pieces), hCm=Number(dims.heightCm.toFixed(2));
   const totalQty=items.reduce((a,it)=>a+it.qty,0);
   const data={
-    sale_type:'DTF_ONLY',
+    sale_type:sheetType(),
     customer:customerPayload(),
     product:null,
     dtf_quantity:totalQty,
@@ -4052,7 +4072,7 @@ async function createGangOrder(){
     tracking:trackingContext()
   };
   stat('#checkoutStatusGang','',true);
-  startCartUpload({label:'Chapa de DTF',type:'DTF_ONLY',total:data.total,thumb:items[0]?.img?.src||'',
+  startCartUpload({label:sheetType()==='DTF_UV'?'Chapa de DTF UV':'Chapa de DTF Têxtil',type:sheetType(),total:data.total,thumb:items[0]?.img?.src||'',
     meta:`${fmtCm(dims.width)} × ${fmtCm(hCm)} cm · ${items.length} ${items.length===1?'imagem':'imagens'}`},
     async report=>{
       report('Gerando chapa...',0);

@@ -1269,7 +1269,10 @@ def shirt_models() -> list[dict[str, Any]]:
     return [{**m, **prices.get(m["id"], {})} for m in CONFIG.get("shirt_models") or []]
 
 
-DTF_PRICE_DEFAULT = 50.0  # R$ por metro do Somente DTF (o Admin muda na aba Custos)
+DTF_PRICE_DEFAULT = 50.0  # R$ por metro do DTF Têxtil (o Admin muda na aba Custos)
+DTF_UV_PRICE_DEFAULT = 50.0  # R$ por metro do DTF UV
+# Chapas montadas no editor: DTF Têxtil (DTF_ONLY, rolo de 58,5 cm) e DTF UV (rolo de 29 cm).
+DTF_SHEET_TYPES = ("DTF_ONLY", "DTF_UV")
 
 
 def dtf_price_per_m() -> float:
@@ -1278,6 +1281,24 @@ def dtf_price_per_m() -> float:
         return float(get_setting("dtf_price_per_m") or DTF_PRICE_DEFAULT)
     except ValueError:
         return DTF_PRICE_DEFAULT
+
+
+def dtf_uv_price_per_m() -> float:
+    try:
+        return float(get_setting("dtf_uv_price_per_m") or DTF_UV_PRICE_DEFAULT)
+    except ValueError:
+        return DTF_UV_PRICE_DEFAULT
+
+
+def sheet_spec(sale_type: str) -> dict[str, float]:
+    """Largura do rolo, chapa mínima e preço do metro de cada tipo de chapa."""
+    if sale_type == "DTF_UV":
+        return {"width_cm": float(CONFIG.get("dtf_uv_sheet_width_cm") or 29),
+                "min_height_cm": float(CONFIG.get("dtf_uv_sheet_min_height_cm") or 100),
+                "price_per_m": dtf_uv_price_per_m()}
+    return {"width_cm": float(CONFIG.get("dtf_sheet_width_cm") or 58.5),
+            "min_height_cm": float(CONFIG.get("dtf_sheet_min_height_cm") or 0),
+            "price_per_m": dtf_price_per_m()}
 
 
 def premium_dtf_discount() -> float:
@@ -1302,19 +1323,20 @@ def calc_order_total(
             raise HTTPException(400, "Arte digital não informada.")
         return round(float(digital_artwork_row["digital_price"]), 2)
 
-    if sale_type == "DTF_ONLY":
+    if sale_type in DTF_SHEET_TYPES:
         # Metragem medida no arquivo da chapa (é ele que vai pra impressão),
         # não no height_cm que o navegador informa.
+        spec = sheet_spec(sale_type)
         art = data.get("production_art") or {}
         width_px, height_px = art.get("width_px"), art.get("height_px")
         if not width_px or not height_px:
             raise HTTPException(400, "Envie o arquivo da chapa.")
         dpi = float(CONFIG.get("dpi") or 300)
-        if width_px / dpi * 2.54 > float(CONFIG.get("dtf_sheet_width_cm") or 58.5) + 0.5:
+        if width_px / dpi * 2.54 > spec["width_cm"] + 0.5:
             raise HTTPException(400, "A chapa é mais larga que o rolo de DTF.")
-        height_cm = max(height_px / dpi * 2.54, float(CONFIG.get("dtf_sheet_min_height_cm") or 0))
+        height_cm = max(height_px / dpi * 2.54, spec["min_height_cm"])
         meters = height_cm / 100
-        price_per_m = dtf_price_per_m()
+        price_per_m = spec["price_per_m"]
         if premium and premium_dtf_discount():
             price_per_m = float(price_per_m) * (1 - premium_dtf_discount() / 100)
             data["premium_dtf_discount_pct"] = premium_dtf_discount()
@@ -1977,9 +1999,12 @@ def get_config() -> dict[str, Any]:
         "shirt_colors": CONFIG.get("shirt_colors"),
         "sizes": CONFIG.get("sizes"),
         "size_print_limits": CONFIG.get("size_print_limits"),
-        "pricing": {**(CONFIG.get("pricing") or {}), "dtf_price_per_m": dtf_price_per_m()},
+        "pricing": {**(CONFIG.get("pricing") or {}), "dtf_price_per_m": dtf_price_per_m(),
+                    "dtf_uv_price_per_m": dtf_uv_price_per_m()},
         "dtf_sheet_width_cm": CONFIG.get("dtf_sheet_width_cm"),
         "dtf_sheet_min_height_cm": CONFIG.get("dtf_sheet_min_height_cm"),
+        "dtf_uv_sheet_width_cm": sheet_spec("DTF_UV")["width_cm"],
+        "dtf_uv_sheet_min_height_cm": sheet_spec("DTF_UV")["min_height_cm"],
         "ai_enabled": bool(os.getenv("OPENAI_API_KEY")),
         "ai_model": os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2"),
         "google_client_id": os.getenv("GOOGLE_CLIENT_ID", ""),
@@ -2091,7 +2116,7 @@ def order_for_customer(row: dict[str, Any]) -> dict[str, Any]:
             return None
         return {"w": round(art["width_px"] / dpi * 2.54, 1), "h": round(art["height_px"] / dpi * 2.54, 1)}
 
-    is_dtf = row["sale_type"] == "DTF_ONLY"
+    is_dtf = row["sale_type"] in DTF_SHEET_TYPES
     art_keys = (("FRONT", "production_art"), ("BACK", "production_art_back"),
                 ("SLEEVE_R", "production_art_sleeve_right"), ("SLEEVE_L", "production_art_sleeve_left"))
     # Artes premium da biblioteca usadas no pedido (o editor grava premium_id nas fontes).
@@ -3410,7 +3435,7 @@ def take_staged_files(buyer_id: str, token: str, folder: Path, sale_type: str, d
         if item["size"] > max_mb * 1024 * 1024:
             raise HTTPException(413, f"Arquivo grande demais (máximo {max_mb} MB).")
         if base_name is None:
-            base_name = "ARTE_PRODUCAO" if sale_type == "DTF_ONLY" else "ARTE_PRODUCAO_FRENTE"
+            base_name = "ARTE_PRODUCAO" if sale_type in DTF_SHEET_TYPES else "ARTE_PRODUCAO_FRENTE"
         dest = folder / f"{base_name}{staged_ext(field)}"
         head = STORE.read_head(item["key"])
         if dest.suffix == ".png" and png_with_dpi(head, dpi) != head:
@@ -3429,7 +3454,7 @@ def take_staged_files(buyer_id: str, token: str, folder: Path, sale_type: str, d
         else:
             STORE.move(item["key"], STORE.key_for(dest))
         data[data_key] = {"file": dest.name, **image_info_bytes(head)}
-    if sale_type != "DTF_ONLY":
+    if sale_type not in DTF_SHEET_TYPES:
         return
     for stem, item in staged.items():
         m = SOURCE_FIELD.fullmatch(stem)
@@ -3473,7 +3498,7 @@ async def create_order(
 
     sale_type = str(data.get("sale_type", "")).strip()
     if sale_type not in {
-        "DTF_ONLY", "DTF_PLUS_SHIRT", "FINISHED_SHIRT", "DIGITAL_ART"
+        "DTF_ONLY", "DTF_UV", "DTF_PLUS_SHIRT", "FINISHED_SHIRT", "DIGITAL_ART"
     }:
         raise HTTPException(400, "Modalidade inválida.")
     if sale_type in DISABLED_SALE_TYPES:
@@ -3523,7 +3548,7 @@ async def create_order(
         if design is not None and design.filename:
             ext = Path(design.filename).suffix.lower() or ".png"
             # Na camiseta o "design" é a frente; no Somente DTF é a chapa.
-            front_name = "ARTE_PRODUCAO" if sale_type == "DTF_ONLY" else "ARTE_PRODUCAO_FRENTE"
+            front_name = "ARTE_PRODUCAO" if sale_type in DTF_SHEET_TYPES else "ARTE_PRODUCAO_FRENTE"
             design_path = folder / f"{front_name}{ext}"
             await save_upload(design, design_path)
 
@@ -3553,7 +3578,7 @@ async def create_order(
                 **image_info(art_path),
             }
 
-        if sale_type == "DTF_ONLY" and not upload_token:
+        if sale_type in DTF_SHEET_TYPES and not upload_token:
             form = await request.form()
             for key, upload in form.multi_items():
                 m = SOURCE_FIELD.fullmatch(key)
@@ -3653,7 +3678,7 @@ async def create_order(
                     )
                 )
 
-        if sale_type == "DTF_ONLY":
+        if sale_type in DTF_SHEET_TYPES:
             await run_in_threadpool(write_dtf_report, order_number, name, data.get("sources") or [])
 
         return {
@@ -3804,7 +3829,7 @@ def cart_checkout(request: Request, payload: dict[str, Any] | None = None,
             cloud_put(folder / "pedido.json")
         except (OSError, cloud_storage.StorageError) as exc:
             print(f"[carrinho] pedido.json do pedido {number} não foi atualizado: {exc}")
-        if item["sale_type"] == "DTF_ONLY":
+        if item["sale_type"] in DTF_SHEET_TYPES:
             write_dtf_report(number, item["customer_name"], data.get("sources") or [])
     internal = bool(buyer.get("internal"))
     if internal:  # conta interna: aprovado sem cobrança, vai direto pra produção
@@ -4256,7 +4281,8 @@ def admin_test_pay(order_id: str) -> dict[str, Any]:
 # Guardados na tabela settings (vão pro Supabase junto com o resto). Com eles o
 # painel calcula o custo e o lucro de cada pedido pago.
 DEFAULT_COSTS: dict[str, Any] = {
-    "dtf_per_meter": 0.0,      # impressão DTF: custo por metro do rolo (filme, tinta, pó)
+    "dtf_per_meter": 0.0,      # impressão DTF Têxtil: custo por metro do rolo (filme, tinta, pó)
+    "dtf_uv_per_meter": 0.0,   # impressão DTF UV: custo por metro do rolo de 29 cm
     # Taxas do Mercado Pago (recebimento na hora), pelo meio que o cliente usou:
     "fee_pix_pct": 0.99,
     "fee_boleto_fixed": 3.49,  # R$ por boleto
@@ -4292,7 +4318,9 @@ def order_cost(row: dict[str, Any], data: dict[str, Any], costs: dict[str, Any])
     dpi = float(CONFIG.get("dpi") or 300)
     per_m = float(costs.get("dtf_per_meter") or 0)
     roll_m = float(CONFIG.get("dtf_sheet_width_cm") or 58.5) / 100
-    if sale == "DTF_ONLY":
+    if sale in DTF_SHEET_TYPES:
+        if sale == "DTF_UV":
+            per_m = float(costs.get("dtf_uv_per_meter") or 0)
         art = data.get("production_art") or {}
         meters = (art.get("height_px") or 0) / dpi * 2.54 / 100  # o rolo gasto é o tamanho real da chapa
         return round(fee + meters * per_m, 2)
@@ -4310,7 +4338,7 @@ def order_cost(row: dict[str, Any], data: dict[str, Any], costs: dict[str, Any])
 @app.get("/api/admin/costs", dependencies=[Depends(require_admin)])
 def admin_get_costs() -> dict[str, Any]:
     return {"costs": get_costs(), "models": shirt_models(), "dtf_price_per_m": dtf_price_per_m(),
-            "premium_dtf_discount": premium_dtf_discount()}
+            "dtf_uv_price_per_m": dtf_uv_price_per_m(), "premium_dtf_discount": premium_dtf_discount()}
 
 
 def _money_num(v: Any, what: str = "valores") -> float:
@@ -4342,6 +4370,11 @@ def admin_save_costs(payload: dict[str, Any]) -> dict[str, Any]:
         if price <= 0:
             raise HTTPException(400, "O preço do metro do DTF precisa ser maior que zero.")
         set_setting("dtf_price_per_m", str(price))
+    if payload.get("dtf_uv_price_per_m") not in (None, ""):
+        price = _money_num(payload["dtf_uv_price_per_m"], "preços")
+        if price <= 0:
+            raise HTTPException(400, "O preço do metro do DTF UV precisa ser maior que zero.")
+        set_setting("dtf_uv_price_per_m", str(price))
     # Preço de venda das camisetas prontas (vem junto, na mesma aba).
     sent = payload.get("shirt_prices")
     if isinstance(sent, dict):
@@ -4355,7 +4388,8 @@ def admin_save_costs(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 clean[m["id"]] = {"price": _money_num(got.get("price", m.get("price") or 0), "preços")}
         set_setting("shirt_prices", json.dumps(clean))
-    return {"ok": True, "costs": get_costs(), "models": shirt_models(), "dtf_price_per_m": dtf_price_per_m()}
+    return {"ok": True, "costs": get_costs(), "models": shirt_models(), "dtf_price_per_m": dtf_price_per_m(),
+            "dtf_uv_price_per_m": dtf_uv_price_per_m()}
 
 
 # ---------- Clientes (Admin) ----------
@@ -4420,7 +4454,7 @@ def admin_customer_report(customer_id: str) -> dict[str, Any]:
             "paid_at": float(r.get("paid_at") or 0),
             "sale_type": r["sale_type"], "status": r["status"], "payment_status": r["payment_status"],
             "test": r.get("payment_ref") == "TESTE", "internal": r.get("payment_ref") == "INTERNO", "stage": r.get("stage") or "", "total": float(r["total"] or 0),
-            "meters": round(float(design.get("height_cm") or 0) / 100, 2) if r["sale_type"] == "DTF_ONLY" else 0,
+            "meters": round(float(design.get("height_cm") or 0) / 100, 2) if r["sale_type"] in DTF_SHEET_TYPES else 0,
             "shirts": shirts, "arts": art_labels(data),
         })
     return {"customer": cust, "orders": orders, "cart": {"items": cart["n"], "total": float(cart["v"])}}
@@ -4825,7 +4859,8 @@ def send_email(to: str, subject: str, text: str, html: str):
 # e-mail (um só por carrinho: só sai de novo se ele adicionar outro item).
 # Conta interna e Admin não recebem. O link do e-mail desliga os lembretes.
 CART_REMIND_HOURS = 24
-SALE_LABELS = {"FINISHED_SHIRT": "Camisa pronta", "DTF_PLUS_SHIRT": "DTF + camisa", "DTF_ONLY": "Chapa de DTF",
+SALE_LABELS = {"FINISHED_SHIRT": "Camisa Personalizada", "DTF_PLUS_SHIRT": "DTF + camisa", "DTF_ONLY": "DTF Têxtil",
+               "DTF_UV": "DTF UV",
                "PREMIUM_SUB": "Premium", "DIGITAL_ART": "Arte digital"}
 
 
@@ -4917,7 +4952,7 @@ def cart_reminder_pass() -> int:
 # desligado no fim de semana, espera ele ligar. Ficam o pedido.json, as fotos de
 # posição e o LEIA-ME (pequenos), e o registro do pedido no site.
 PURGE_AFTER_HOURS = 24
-PURGE_SALE_TYPES = ("DTF_ONLY", "FINISHED_SHIRT", "DTF_PLUS_SHIRT")  # arte digital o cliente baixa depois
+PURGE_SALE_TYPES = ("DTF_ONLY", "DTF_UV", "FINISHED_SHIRT", "DTF_PLUS_SHIRT")  # arte digital o cliente baixa depois
 PURGE_PREFIXES = ("ARTE_PRODUCAO", "ORIGINAL_")
 
 
