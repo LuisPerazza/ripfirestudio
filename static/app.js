@@ -673,8 +673,8 @@ const sizeQty=i=>Math.max(0,Math.floor(Number(i.value)||0));
 function shirtQty(){return $$('#sizeGrid input').reduce((a,i)=>a+sizeQty(i),0)}
 function updatePrice(){
   if(!CONFIG)return;
-  const dtf=isSheetType($('#saleType').value), off=dtf?premiumDtfOff():0;
-  $('#priceNote').hidden=!off; $('#priceNote').textContent=off?`★ Premium: ${off}% de desconto no metro`:'';
+  const dtf=isSheetType($('#saleType').value), off=dtf?premiumDtfOff():0, vip=dtf?vipPricePerM():0;
+  $('#priceNote').hidden=!off&&!vip; $('#priceNote').textContent=vip?`★ VIP: ${money(vip)} por metro`:off?`★ Premium: ${off}% de desconto no metro`:'';
   if(dtf){$('#priceTotal').textContent=money(calcGangTotal());return}
   $('#priceTotal').textContent=money(calcTotal());
 }
@@ -2865,22 +2865,45 @@ async function loadCustomers(){
   catch(e){ $('#customersTable').innerHTML=`<p class="error">${esc(e.message)}</p>`; return; }
   renderCustomers();
 }
+// Tipo de cada conta, para o filtro e os selos.
+function custKinds(c,now=Date.now()/1000){
+  const k=[]; if(c.internal) k.push('interna'); if(c.vip) k.push('vip');
+  if(c.premium_until>now&&!c.internal) k.push('premium'); if(!k.length) k.push('normal'); return k;
+}
+const CUST_FILTERS=[['all','Todos'],['vip','VIP'],['premium','Premium'],['interna','Interna'],['normal','Sem plano']];
+function custPriceCell(c){
+  const pr=CONFIG.pricing||{}, normal=[Number(pr.dtf_price_per_m)||0, Number(pr.dtf_uv_price_per_m)||0];
+  if(c.internal) return '<small>sem cobrança</small>';
+  const off=c.premium_until>Date.now()/1000?Number(CONFIG.premium_dtf_discount)||0:0;
+  const line=(label,vip,base)=>vip?`<span class="cust-price vip">${label} <b>${money(vip)}</b></span>`
+    :`<span class="cust-price">${label} ${money(base*(1-off/100))}${off?` <i>−${off}%</i>`:''}</span>`;
+  return line('Têxtil',c.vip?Number(c.vip_dtf_price)||0:0,normal[0])+line('UV',c.vip?Number(c.vip_uv_price)||0:0,normal[1]);
+}
+// Menu "⋯": fecha ao clicar fora.
+document.addEventListener('click',ev=>{ $$('details.adm-more[open]').forEach(d=>{ if(!d.contains(ev.target)) d.open=false; }); });
 function renderCustomers(){
   const q=normTxt($('#customersSearch').value.trim()), now=Date.now()/1000;
-  const list=ADM.customers.filter(c=>!q||normTxt(`${c.full_name} ${c.email} ${c.phone}`).includes(q));
-  const prem=ADM.customers.filter(c=>c.premium_until>now&&!c.internal).length;
-  $('#customersCount').textContent=`${plural(ADM.customers.length,'conta','contas')} · ${prem} premium ativo${prem===1?'':'s'}`;
-  $('#customersTable').innerHTML=list.length?`<table class="adm-table"><thead><tr><th>Cliente</th><th>Telefone</th><th>Conta criada</th><th>Premium</th><th>Pedidos</th><th>Total pago</th><th></th></tr></thead><tbody>
-    ${list.map(c=>{const wa=waLink(c.phone);return `<tr>
-      <td><b>${esc(c.full_name)}</b>${c.internal?' <span class="adm-pill st-INTERNO">Interna</span>':''}<small>${esc(c.email)}${c.google?' · Google':''}</small></td>
+  const f=ADM.custFilter||'all';
+  const count=k=>ADM.customers.filter(c=>custKinds(c,now).includes(k)).length;
+  $('#customersFilters').innerHTML=CUST_FILTERS.filter(([k])=>k==='all'||count(k)).map(([k,l])=>
+    `<button type="button" class="adm-chip${f===k?' on':''}" data-cfilter="${k}">${l} <b>${k==='all'?ADM.customers.length:count(k)}</b></button>`).join('');
+  $$('#customersFilters [data-cfilter]').forEach(b=>b.onclick=()=>{ADM.custFilter=b.dataset.cfilter;renderCustomers()});
+  const list=ADM.customers.filter(c=>(f==='all'||custKinds(c,now).includes(f))
+    &&(!q||normTxt(`${c.full_name} ${c.email} ${c.phone} ${c.username||''}`).includes(q)));
+  $('#customersCount').textContent=`${plural(ADM.customers.length,'conta','contas')} · ${count('vip')} VIP · ${count('premium')} premium`;
+  $('#customersTable').innerHTML=list.length?`<table class="adm-table adm-customers"><thead><tr><th>Cliente</th><th>Contato</th><th>Plano</th><th>Preço do metro</th><th>Pedidos</th><th>Total</th><th></th></tr></thead><tbody>
+    ${list.map(c=>{const wa=waLink(c.phone), live=c.premium_until>now;return `<tr>
+      <td><b>${esc(c.full_name)}</b><small>${esc(c.email)}${c.username?` · usuário <b>${esc(c.username)}</b>`:''}${c.google?' · Google':''}</small><small class="cust-since">desde ${fmtDate(c.created_at)}</small></td>
       <td>${c.phone?`${esc(formatPhoneBR(c.phone))}${wa?`<small><a href="${wa}" target="_blank" rel="noopener">WhatsApp</a></small>`:''}`:'–'}</td>
-      <td>${fmtDate(c.created_at)}</td>
-      <td>${c.internal&&c.premium_until>now?'<span class="adm-pill st-PREMIUM">conta interna</span>':c.premium_until>now?`<span class="adm-pill st-PREMIUM">até ${fmtDate(c.premium_until)}</span>`:c.premium_until?'<small>vencido</small>':'–'}</td>
-      <td>${c.orders}</td><td>${money(c.spent)}</td>
+      <td class="cust-plans">${c.internal?'<span class="adm-pill st-INTERNO">Interna</span>':''}${c.vip?'<span class="adm-pill st-VIP">VIP</span>':''}${!c.internal&&live?`<span class="adm-pill st-PREMIUM">Premium até ${fmtDate(c.premium_until)}</span>`:''}${!c.internal&&!live&&c.premium_until?'<small>Premium vencido</small>':''}${!c.internal&&!c.vip&&!c.premium_until?'<small>–</small>':''}</td>
+      <td class="cust-prices">${custPriceCell(c)}</td>
+      <td>${c.orders}</td>
+      <td>${c.internal?`<span title="Pedidos da conta interna não são cobrados: é o valor de referência">${money(c.spent)}<small>referência</small></span>`:money(c.spent)}</td>
       <td class="adm-actions"><button type="button" class="adm-btn sm" data-custreport="${c.id}">Ver painel</button>
         <button type="button" class="adm-btn sm" data-custedit="${c.id}">Editar</button>
-        <button type="button" class="adm-btn sm" data-resetlink="${c.id}" title="Para quem esqueceu a senha: o link vai pelo seu WhatsApp">Link de nova senha</button>
-        <button type="button" class="adm-btn sm danger" data-custdel="${c.id}">Excluir</button></td></tr>`}).join('')}</tbody></table>`
+        <details class="adm-more"><summary class="adm-btn sm ghost" aria-label="Mais ações">⋯</summary><div>
+          <button type="button" data-resetlink="${c.id}" title="Para quem esqueceu a senha: o link vai pelo seu WhatsApp">Link de nova senha</button>
+          <button type="button" class="danger" data-custdel="${c.id}">Excluir conta</button></div></details></td></tr>`}).join('')}</tbody></table>`
     :`<p class="adm-empty">${ADM.customers.length?'Nenhum cliente encontrado.':'Nenhuma conta criada ainda.'}</p>`;
   $$('#customersTable [data-custreport]').forEach(b=>b.onclick=()=>openCustomerReport(b.dataset.custreport));
   $$('#customersTable [data-custedit]').forEach(b=>b.onclick=()=>openCustomerEdit(ADM.customers.find(x=>x.id===b.dataset.custedit)));
@@ -2979,13 +3002,24 @@ function openCustomerEdit(c){
   $('#custEditNumber').value=c.address_number||''; $('#custEditDoc').value=c.document||'';
   $('#custEditGoogle').hidden=!c.google;
   $('#custEditInternal').checked=!!c.internal;
+  const pr=CONFIG.pricing||{};
+  $('#custEditVip').checked=!!c.vip;
+  $('#custEditVipDtf').value=c.vip&&Number(c.vip_dtf_price)?c.vip_dtf_price:'';
+  $('#custEditVipUv').value=c.vip&&Number(c.vip_uv_price)?c.vip_uv_price:'';
+  $('#custEditVipDtf').placeholder=`normal ${money(pr.dtf_price_per_m||0)}`;
+  $('#custEditVipUv').placeholder=`normal ${money(pr.dtf_uv_price_per_m||0)}`;
+  const syncVip=()=>{$('#custEditVipBox').hidden=!$('#custEditVip').checked};
+  $('#custEditVip').onchange=syncVip; syncVip();
   $('#custEditStatus').textContent=''; $('#custEditStatus').className='';
   $('#custEditClose').onclick=()=>$('#custEditModal').close();
   $('#custEditForm').onsubmit=async ev=>{
     ev.preventDefault();
     const body={full_name:$('#custEditName').value.trim(),email:$('#custEditEmail').value.trim(),phone:$('#custEditPhone').value.trim(),
       cep:$('#custEditCep').value.trim(),address_number:$('#custEditNumber').value.trim(),document:$('#custEditDoc').value.trim(),
-      internal:$('#custEditInternal').checked};
+      internal:$('#custEditInternal').checked,
+      vip:$('#custEditVip').checked,
+      vip_dtf_price:Number(String($('#custEditVipDtf').value).replace(',','.'))||0,
+      vip_uv_price:Number(String($('#custEditVipUv').value).replace(',','.'))||0};
     try{ await admFetch(`/api/admin/customers/${encodeURIComponent(c.id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       $('#custEditModal').close(); loadCustomers(); }
     catch(e){ stat('#custEditStatus',e.message,false); }
@@ -3877,10 +3911,14 @@ function updateGangPieceButtons(){
   $('#gangFlipVBtn').disabled=!any;
 }
 // Premium ativo: desconto no metro do DTF (o servidor confere e cobra igual).
-const premiumDtfOff=()=>hasPremium()?Number(CONFIG.premium_dtf_discount)||0:0;
+const premiumDtfOff=()=>hasPremium()&&!vipPricePerM()?Number(CONFIG.premium_dtf_discount)||0:0;
+// Cliente VIP: preço do metro combinado (vale no lugar do normal e do desconto Premium).
+function vipPricePerM(t=sheetType()){const v=currentCustomer?.vip; return v?Number(t==='DTF_UV'?v.uv:v.dtf)||0:0}
 function calcGangTotal(){
   if(!CONFIG||!gangPieces.length)return 0; // chapa vazia não tem preço (antes já mostrava o mínimo de 2 m)
   const meters=(gangHeightCm||0)/100;
+  const vip=vipPricePerM();
+  if(vip) return Math.max(meters,0.1)*vip;
   const pr=CONFIG.pricing||{}, pricePerM=Number(sheetType()==='DTF_UV'?pr.dtf_uv_price_per_m:pr.dtf_price_per_m)||50; // um preço só por metro
   return Math.max(meters,0.1)*pricePerM*(1-premiumDtfOff()/100);
 }

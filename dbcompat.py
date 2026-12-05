@@ -291,6 +291,10 @@ ALTER TABLE library_categories ADD COLUMN IF NOT EXISTS private INTEGER NOT NULL
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS internal INTEGER NOT NULL DEFAULT 0;
 -- Nome de usuário para entrar sem e-mail (contas internas, ex.: ProducaoRF).
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';
+-- Cliente VIP: preço próprio do metro (Têxtil e UV), 0 = preço normal.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS vip INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS vip_dtf_price DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS vip_uv_price DOUBLE PRECISION NOT NULL DEFAULT 0;
 -- Lembrete de carrinho: último e-mail e se o cliente desligou.
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS cart_reminded_at DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS cart_mail_off INTEGER NOT NULL DEFAULT 0;

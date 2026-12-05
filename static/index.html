@@ -6,8 +6,8 @@
   <title>Ripfire Studio</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/styles.css?v=99">
-  <link rel="stylesheet" href="/static/dark.css?v=36">
+  <link rel="stylesheet" href="/static/styles.css?v=100">
+  <link rel="stylesheet" href="/static/dark.css?v=37">
   <script src="/static/theme.js?v=1"></script>
 </head>
 <body class="is-home">
@@ -427,8 +427,9 @@
       <!-- Clientes -->
       <section class="adm-pane" data-pane="customers" hidden>
         <div id="customersList">
-          <div class="adm-toolbar"><input id="customersSearch" autocomplete="off" class="adm-search" type="search" placeholder="Buscar por nome, e-mail ou telefone" aria-label="Buscar cliente">
+          <div class="adm-toolbar"><input id="customersSearch" autocomplete="off" class="adm-search" type="search" placeholder="Buscar por nome, e-mail, usuário ou telefone" aria-label="Buscar cliente">
             <span id="customersCount" class="adm-count"></span></div>
+          <div id="customersFilters" class="adm-chips"></div>
           <div id="customersTable" class="adm-table-wrap"></div>
         </div>
         <!-- Painel de um cliente (botão "Ver painel" na lista) -->
@@ -723,6 +724,14 @@
       <label><span class="adm-label">Número</span><input id="custEditNumber" autocomplete="off" maxlength="20"></label>
     </div>
     <label><span class="adm-label">CPF/CNPJ</span><input id="custEditDoc" autocomplete="off" inputmode="numeric" maxlength="18"></label>
+    <div class="adm-vip">
+      <label class="check"><input type="checkbox" id="custEditVip"> <span><b>Cliente VIP</b> · paga o preço do metro que você combinar, no lugar do normal (mesmo com Premium).</span></label>
+      <div id="custEditVipBox" class="adm-edit-row" hidden>
+        <label><span class="adm-label">Metro do DTF Têxtil</span><div class="adm-money"><i>R$</i><input id="custEditVipDtf" type="number" min="0" step="0.01" autocomplete="off"></div></label>
+        <label><span class="adm-label">Metro do DTF UV</span><div class="adm-money"><i>R$</i><input id="custEditVipUv" type="number" min="0" step="0.01" autocomplete="off"></div></label>
+      </div>
+      <small id="custEditVipNote" class="adm-note">Deixe vazio para manter o preço normal naquele tipo.</small>
+    </div>
     <label class="check adm-internal-check"><input type="checkbox" id="custEditInternal"> <span><b>Conta interna</b> · pedidos aprovados na hora, sem cobrança, e enviados para a produção. Ficam fora da receita do Painel, mas contam no painel do cliente (metros, camisas, artes).</span></label>
     <button class="primary full">Salvar</button>
     <div id="custEditStatus" role="status" aria-live="polite"></div>
@@ -769,7 +778,7 @@
   </form>
 </dialog>
 
-<script src="/static/app.js?v=121"></script>
+<script src="/static/app.js?v=122"></script>
 <script src="/static/senha.js?v=3"></script>
 </body>
 </html>

@@ -330,6 +330,11 @@ def init_db():
         if "internal" not in customer_cols:
             # Conta interna (produção da Ripfire): pedidos aprovados sem cobrança (payment_ref INTERNO).
             con.execute("ALTER TABLE customers ADD COLUMN internal INTEGER NOT NULL DEFAULT 0")
+        if "vip" not in customer_cols:
+            # Cliente VIP: preço próprio do metro (Têxtil e UV). 0 = usa o preço normal.
+            con.execute("ALTER TABLE customers ADD COLUMN vip INTEGER NOT NULL DEFAULT 0")
+            con.execute("ALTER TABLE customers ADD COLUMN vip_dtf_price REAL NOT NULL DEFAULT 0")
+            con.execute("ALTER TABLE customers ADD COLUMN vip_uv_price REAL NOT NULL DEFAULT 0")
         if "username" not in customer_cols:
             # Nome de usuário para entrar sem e-mail (contas internas, ex.: ProducaoRF).
             con.execute("ALTER TABLE customers ADD COLUMN username TEXT NOT NULL DEFAULT ''")
@@ -544,6 +549,9 @@ def public_customer(row: dict[str, Any]) -> dict[str, Any]:
         "avatar_url": avatar_url(row),
         "cart_emails": not row.get("cart_mail_off"),
         "internal": bool(row.get("internal")),
+        # VIP: preço próprio do metro (a tela mostra o preço certo; o servidor cobra igual).
+        "vip": ({"dtf": float(row.get("vip_dtf_price") or 0), "uv": float(row.get("vip_uv_price") or 0)}
+                if row.get("vip") else None),
         # Conta criada pelo Google não tem senha: o perfil mostra "Criar senha".
         "has_password": bool(row.get("password_hash")),
     }
@@ -1310,11 +1318,23 @@ def premium_dtf_discount() -> float:
     return max(0.0, min(90.0, float(10 if pct is None else pct)))
 
 
+def vip_price(customer: dict[str, Any] | None, sale_type: str) -> float:
+    """Preço do metro combinado com o cliente VIP (0 = sem preço próprio)."""
+    if not customer or not customer.get("vip"):
+        return 0.0
+    key = "vip_uv_price" if sale_type == "DTF_UV" else "vip_dtf_price"
+    try:
+        return max(0.0, float(customer.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def calc_order_total(
     sale_type: str,
     data: dict[str, Any],
     digital_artwork_row: dict[str, Any] | None,
     premium: bool = False,
+    customer: dict[str, Any] | None = None,
 ) -> float:
     """Preço calculado aqui, com os valores do config.json. O total que o
     navegador manda é só a estimativa da tela: antes ele ia direto pro
@@ -1340,6 +1360,11 @@ def calc_order_total(
         height_cm = max(height_px / dpi * 2.54, spec["min_height_cm"])
         meters = height_cm / 100
         price_per_m = spec["price_per_m"]
+        vip = vip_price(customer, sale_type)
+        if vip:
+            # Cliente VIP: o preço combinado vale no lugar do normal (e do desconto Premium).
+            data["vip_price_per_m"] = vip
+            return round(max(meters, 0.1) * vip, 2)
         if premium and premium_dtf_discount():
             price_per_m = float(price_per_m) * (1 - premium_dtf_discount() / 100)
             data["premium_dtf_discount_pct"] = premium_dtf_discount()
@@ -3618,7 +3643,8 @@ async def create_order(
 
         data["tracking"] = clean_tracking(data.get("tracking"), request)
         data["total"] = calc_order_total(sale_type, data, digital_artwork_row,
-                                         premium=float(buyer.get("premium_until") or 0) > time.time())
+                                         premium=float(buyer.get("premium_until") or 0) > time.time(),
+                                         customer=buyer)
         data["order_number"] = order_number
         data["created_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         data["status"] = "AGUARDANDO_PAGAMENTO"
@@ -4437,7 +4463,7 @@ def admin_customers() -> list[dict[str, Any]]:
     with db() as con:
         rows = con.execute(
             """SELECT c.id, c.created_at, c.email, c.full_name, c.phone, c.premium_until, c.internal,
-                      c.cep, c.address_number, c.document,
+                      c.cep, c.address_number, c.document, c.vip, c.vip_dtf_price, c.vip_uv_price, c.username,
                       CASE WHEN c.google_sub IS NULL THEN 0 ELSE 1 END AS google,
                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id) AS orders,
                       (SELECT COALESCE(SUM(o.total),0) FROM orders o
@@ -4507,6 +4533,9 @@ class AdminCustomerUpdate(BaseModel):
     address_number: str = ""
     document: str = ""
     internal: bool | None = None  # conta interna (pedidos sem cobrança); None = não mexe
+    vip: bool | None = None       # cliente VIP (preço próprio do metro); None = não mexe
+    vip_dtf_price: float | None = None  # R$/m no DTF Têxtil (0 = preço normal)
+    vip_uv_price: float | None = None   # R$/m no DTF UV (0 = preço normal)
 
 
 @app.patch("/api/admin/customers/{customer_id}", dependencies=[Depends(require_admin)])
@@ -4533,6 +4562,18 @@ def admin_update_customer(customer_id: str, payload: AdminCustomerUpdate) -> dic
             else:
                 con.execute("UPDATE customers SET premium_until=0 WHERE id=? AND premium_until >= ?",
                             (customer_id, INTERNAL_PREMIUM_UNTIL))
+        if payload.vip is not None:
+            prices = []
+            for v in (payload.vip_dtf_price, payload.vip_uv_price):
+                v = float(v or 0)
+                if not 0 <= v <= 10000:
+                    raise HTTPException(400, "Preço do metro fora do esperado.")
+                prices.append(round(v, 2))
+            if payload.vip and not any(prices):
+                raise HTTPException(400, "Informe o preço do metro do VIP (Têxtil, UV ou os dois).")
+            con.execute("UPDATE customers SET vip=?, vip_dtf_price=?, vip_uv_price=? WHERE id=?",
+                        (1 if payload.vip else 0, prices[0] if payload.vip else 0, prices[1] if payload.vip else 0,
+                         customer_id))
     return {"ok": True}
 
 
