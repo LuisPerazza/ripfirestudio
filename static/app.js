@@ -99,6 +99,7 @@ function renderAccountBoxes(){
   if(CONFIG) updatePrice(); // premium muda o preço do metro do DTF
   renderLibrary(); // selos e botões mudam com a conta
   syncLibAccess(); // conta interna entrou/saiu: as pastas da empresa aparecem/somem
+  renderCartLabel();
   refreshCartCount();
 }
 const customerInitial=()=>(currentCustomer?.nickname||currentCustomer?.full_name||currentCustomer?.email||'?').trim().charAt(0).toUpperCase();
@@ -1604,16 +1605,18 @@ function renderCart(){
 const cleanLabel=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 -]/g,'').trim().toUpperCase().replace(/\s+/g,' ').slice(0,20).trim();
 function savedLabels(){ try{ return JSON.parse(localStorage.getItem('rf_order_labels')||'[]'); }catch{ return []; } }
 function rememberLabel(l){ if(!l) return; try{ localStorage.setItem('rf_order_labels',JSON.stringify([l,...savedLabels().filter(x=>x!==l)].slice(0,12))); }catch{} }
+// Etiqueta: Admin logado ou conta interna (ex.: Produção, Jeison).
+function canLabel(){return staffArts()||!!currentCustomer?.internal}
 function renderCartLabel(){
   const box=$('#cartLabelBox'); if(!box) return;
-  box.hidden=!staffArts();
+  box.hidden=!canLabel();
   $('#cartLabelList').innerHTML=savedLabels().map(l=>`<option value="${esc(l)}">`).join('');
 }
 async function checkoutCart(){
   const btn=$('#cartCheckout'); btn.disabled=true; // evita pedido duplicado no clique duplo
   try{
     stat('#cartNotice','Fechando o pedido...',true);
-    const label=staffArts()?cleanLabel($('#cartLabel').value):'';
+    const label=canLabel()?cleanLabel($('#cartLabel').value):'';
     const r=await fetch('/api/cart/checkout',{method:'POST',
         headers:{...buyerHeaders(),...(label?{'X-Admin-Token':adminKey}:{}),'Content-Type':'application/json'},
         body:JSON.stringify(label?{label}:{})}), d=await r.json().catch(()=>({}));

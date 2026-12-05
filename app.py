@@ -3790,11 +3790,13 @@ def cart_checkout(request: Request, payload: dict[str, Any] | None = None,
                   buyer: dict[str, Any] = Depends(require_buyer),
                   x_admin_token: str | None = Header(None)) -> dict[str, Any]:
     """Fecha o carrinho: os itens viram um pedido só, aguardando pagamento.
-    Admin logado pode dar uma etiqueta ao pedido (payload.label)."""
+    Admin logado ou conta interna pode dar uma etiqueta ao pedido (payload.label)."""
     check_order_rate_limit(buyer)
     label = clean_order_label((payload or {}).get("label"))
-    if label and not admin_from_headers(request, x_admin_token):
-        label = ""
+    # Etiqueta: Admin logado ou conta interna. Antes, sem permissão, ela sumia
+    # calada e o pedido saía sem nome; agora avisa antes de fechar o pedido.
+    if label and not buyer.get("internal") and not admin_from_headers(request, x_admin_token):
+        raise HTTPException(403, "A etiqueta é só para o Admin ou a conta interna. Entre de novo no Admin (a sessão pode ter expirado) ou apague a etiqueta.")
     items = cart_rows(buyer["id"])
     if not items:
         raise HTTPException(400, "Seu carrinho está vazio.")
