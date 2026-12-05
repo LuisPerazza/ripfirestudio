@@ -1761,6 +1761,13 @@ var libAccess=null;
 function syncLibAccess(){ if(libAccess!==null&&libAccess!==libAccessKey()) loadLibrary(); }
 // Miniatura: arte da empresa vem com link assinado (a <img> não manda o login).
 const thumbSrc=a=>a.thumb||`/api/library/arts/${a.id||a.art_id}/thumb`;
+// O Chrome às vezes enche a busca de pastas com CPF, e-mail ou telefone salvos
+// (e aí "nenhuma pasta encontrada"). Nome de pasta nunca é assim: limpa o campo.
+function folderQuery(input){
+  const v=input.value;
+  if(/@/.test(v)||/^[\d.\-\/()\s+]{8,}$/.test(v.trim())){ input.value=''; return ''; }
+  return v;
+}
 const privBadge=c=>c?.private?'<span class="lib-badge private">Só empresa</span>':'';
 const normTxt=v=>String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 const libCat=id=>library.categories.find(c=>c.id===id);
@@ -1790,14 +1797,14 @@ function renderLibrary(){
         <p>Escolha um lado, abra uma pasta e baixe em segundos, ou use direto na sua camisa e no DTF.</p></div>
       <div class="lib-sides">${LIB_SIDES.map(libSideHtml).join('')}</div>
       <div class="lib-tools">
-        <input id="libSearch" placeholder="Pesquise uma pasta (exemplo: anime)" value="${esc(libQuery)}">
+        <input id="libSearch" type="search" name="busca-pasta" autocomplete="off" aria-label="Pesquisar pasta" placeholder="Pesquise uma pasta (exemplo: anime)" value="${esc(libQuery)}">
         <label class="lib-field"><span>Classificar pastas</span><select id="libSort">
           <option value="name">Por nome (A–Z)</option><option value="name_desc">Por nome (Z–A)</option>
           <option value="count">Mais artes</option><option value="recent">Mais recentes</option></select></label>
         <button type="button" class="lib-apply" id="libApply">Aplicar</button>
       </div>
       <div id="libGrid" class="lib-grid"></div>`;
-    const apply=()=>{libQuery=$('#libSearch').value;libSort=$('#libSort').value;renderLibGrid()};
+    const apply=()=>{libQuery=folderQuery($('#libSearch'));libSort=$('#libSort').value;renderLibGrid()};
     $('#libSort').value=libSort;
     $('#libSearch').oninput=apply; $('#libSort').onchange=apply; $('#libApply').onclick=apply;
     // Trocar de lado mantém a busca: quem pesquisou "anime" no grátis já vê o anime do premium.
@@ -1966,7 +1973,7 @@ function renderArtPicker(){
   if(!sub){
     $('#apBody').innerHTML=`<input id="apSearch" class="ap-search" type="search" placeholder="Buscar pasta (ex.: anime)" value="${esc(apQuery)}" aria-label="Buscar pasta">
       <div id="apFolders" class="ap-folders"></div>`;
-    $('#apSearch').oninput=e=>{apQuery=e.target.value;renderApFolders()};
+    $('#apSearch').oninput=e=>{apQuery=folderQuery(e.target);renderApFolders()};
     renderApFolders();
     return;
   }
