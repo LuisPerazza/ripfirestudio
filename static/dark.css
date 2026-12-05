@@ -545,3 +545,6 @@ html[data-theme="dark"] body.is-cart .nav-btn,html[data-theme="dark"] body.is-ca
 :where(html[data-theme="dark"]) .adm-more>div{background:#1c1c1f;border-color:#3a3a40}
 :where(html[data-theme="dark"]) .adm-more>div button:hover{background:#2a2a2f}
 :where(html[data-theme="dark"]) .adm-vip{background:#2a2410;border-color:#5a4a12}
+
+:where(html[data-theme="dark"]) .o-trash{background:#3a1d1d;border-color:#6a2c2c}
+:where(html[data-theme="dark"]) .o-trash:hover{background:#4d2323}

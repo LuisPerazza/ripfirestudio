@@ -4221,6 +4221,8 @@ def set_order_stage(order_id: str, payload: dict[str, Any], staff: dict[str, Any
     if stage not in ORDER_STAGES:
         raise HTTPException(400, "Etapa inválida.")
     row = staff_order(order_id, staff)
+    if row["status"] == "CANCELADO":
+        raise HTTPException(400, "Pedido cancelado não muda de etapa. Se foi engano, apague e faça de novo.")
     if row["sale_type"] == "PREMIUM_SUB":
         raise HTTPException(400, "Pedido de premium não tem produção.")
     if row["payment_status"] != "PAID":
