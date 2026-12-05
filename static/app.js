@@ -3387,6 +3387,8 @@ function piecesInRect(x1,y1,x2,y2){
 function sheetWidthCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_width_cm)||29:Number(CONFIG.dtf_sheet_width_cm)||58.5}
 function sheetMinHeightCm(t=sheetType()){return t==='DTF_UV'?Number(CONFIG.dtf_uv_sheet_min_height_cm)||100:Number(CONFIG.dtf_sheet_min_height_cm)||200}
 
+// Chapa: 0,6 cm de margem nas bordas do rolo e 1 cm de espaço entre uma arte e outra.
+const GANG_EDGE=0.6, GANG_GAP=1.0;
 function onGangUpload(e){
   const f=e.target.files[0];
   if(f) handleGangFile(f);
@@ -3476,15 +3478,51 @@ function clearGangPending(){
   $('#gangDrop').classList.remove('has-file');
   $('#gangDropImg').src=''; $('#gangDropName').textContent='';
 }
+/* Margem transparente em volta da arte (comum em PNG exportado com a prancheta
+   inteira) vira espaço sobrando na chapa. Ao carregar, a arte é recortada até
+   onde tem pixel visível; a medida em cm passa a ser só da parte impressa.
+   Devolve null quando não há o que cortar. crop = fração da imagem original
+   (o PDF é redesenhado em alta na hora de gerar a chapa e recortado igual). */
+async function trimTransparent(img){
+  const W=img.naturalWidth||img.width, H=img.naturalHeight||img.height;
+  if(!W||!H) return null;
+  const k=Math.min(1,1500/Math.max(W,H)), w=Math.max(1,Math.round(W*k)), h=Math.max(1,Math.round(H*k));
+  const c=document.createElement('canvas'); c.width=w; c.height=h;
+  const cx=c.getContext('2d',{willReadFrequently:true}); cx.drawImage(img,0,0,w,h);
+  let d; try{ d=cx.getImageData(0,0,w,h).data; }catch{ return null; }
+  let minX=w,minY=h,maxX=-1,maxY=-1;
+  for(let y=0;y<h;y++){ const row=y*w*4;
+    for(let x=0;x<w;x++) if(d[row+x*4+3]>8){ if(x<minX)minX=x; if(x>maxX)maxX=x; if(y<minY)minY=y; if(y>maxY)maxY=y; } }
+  if(maxX<0) return null; // toda transparente
+  minX=Math.max(0,minX-1); minY=Math.max(0,minY-1); maxX=Math.min(w-1,maxX+1); maxY=Math.min(h-1,maxY+1);
+  const sx=Math.floor(minX/w*W), sy=Math.floor(minY/h*H);
+  const sw=Math.min(W-sx,Math.ceil((maxX+1)/w*W)-sx), sh=Math.min(H-sy,Math.ceil((maxY+1)/h*H)-sy);
+  if(sw>=W*0.995&&sh>=H*0.995) return null; // já está justa
+  const out=document.createElement('canvas'); out.width=sw; out.height=sh;
+  out.getContext('2d').drawImage(img,sx,sy,sw,sh,0,0,sw,sh);
+  const url=await canvasToURL(out); out.width=out.height=0;
+  const cut=await new Promise((res,rej)=>{const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url;});
+  return {img:cut,url,crop:{x:sx/W,y:sy/H,w:sw/W,h:sh/H}};
+}
+function cropCanvas(src,c){
+  const sx=Math.round(c.x*src.width), sy=Math.round(c.y*src.height);
+  const sw=Math.max(1,Math.min(src.width-sx,Math.round(c.w*src.width))), sh=Math.max(1,Math.min(src.height-sy,Math.round(c.h*src.height)));
+  const out=document.createElement('canvas'); out.width=sw; out.height=sh;
+  out.getContext('2d').drawImage(src,sx,sy,sw,sh,0,0,sw,sh);
+  return out;
+}
 function handleGangImageURL(url,name,premiumId=null,source=null){
-  const img=new Image();
-  img.crossOrigin='anonymous';
-  img.onload=()=>{
-    gangPendingSource=source;
+  const raw=new Image();
+  raw.crossOrigin='anonymous';
+  raw.onload=async()=>{
+    const t=await trimTransparent(raw).catch(()=>null);
+    const img=t?t.img:raw, crop=t?t.crop:null;
+    if(t) url=t.url;
+    gangPendingSource=source||crop?{...(source||{}),crop}:null;
     $('#gangWidthCm').dataset.ratio=String(img.height/img.width);
     // Largura real do arquivo (cm gravado no PDF/TIFF ou pixels ÷ dpi), até a largura útil do rolo.
-    const wcm=source?(source.widthCm||(source.dpi?img.width/source.dpi*2.54:0)):0;
-    const natural=wcm>=1?Math.min(Number(wcm.toFixed(1)),sheetWidthCm()-1.2):0;
+    const wcm=source?(source.widthCm?source.widthCm*(crop?crop.w:1):(source.dpi?img.width/source.dpi*2.54:0)):0;
+    const natural=wcm>=1?Math.min(Number(wcm.toFixed(1)),gangMaxW()):0;
     if(natural) $('#gangWidthCm').value=natural;
     else if(!$('#gangWidthCm').value)$('#gangWidthCm').value=18;
     $('#gangWidthCm').dataset.pendingUrl=url;
@@ -3495,10 +3533,10 @@ function handleGangImageURL(url,name,premiumId=null,source=null){
     $('#gangDropImg').src=url;
     $('#gangDropName').textContent=name;
     $('#gangDrop').classList.add('has-file');
-    stat('#gangAddStatus','Imagem carregada — confira a largura e clique em Adicionar.',true);
+    stat('#gangAddStatus',crop?'Imagem carregada, sem a margem transparente em volta — confira a largura e clique em Adicionar.':'Imagem carregada — confira a largura e clique em Adicionar.',true);
   };
-  img.onerror=()=>stat('#gangAddStatus','Não foi possível carregar essa imagem.',false);
-  img.src=url;
+  raw.onerror=()=>stat('#gangAddStatus','Não foi possível carregar essa imagem.',false);
+  raw.src=url;
 }
 async function useGangCatalog(id){
   const a=artworks.find(x=>x.id===id);
@@ -3529,7 +3567,7 @@ function addGangImage(){
   if(!wCm||wCm<=0)return stat('#gangAddStatus','Informe a largura.',false);
   const ratio=Number($('#gangWidthCm').dataset.ratio||(gangPendingImg.height/gangPendingImg.width));
   const hCm=Number((wCm*ratio).toFixed(2));
-  const maxW=sheetWidthCm()-1.2; // largura do rolo menos a margem dos dois lados
+  const maxW=gangMaxW(); // largura do rolo menos a margem dos dois lados
   if(wCm>maxW && hCm>maxW) return stat('#gangAddStatus',`A imagem não cabe na largura da chapa (máx. ${fmtCm(maxW)} cm).`,false);
   const qty=Math.max(1,Math.floor(Number($('#gangQty').value))||1);
   const newItem={
@@ -3538,8 +3576,9 @@ function addGangImage(){
     name:$('#gangWidthCm').dataset.pendingName||'Sem título',
     premiumId:$('#gangWidthCm').dataset.pendingPremium||null,
     wCm, hCm, qty,
-    file:gangPendingSource?gangPendingSource.file:null,
-    kind:gangPendingSource?gangPendingSource.kind:'png'
+    file:gangPendingSource?gangPendingSource.file||null:null,
+    kind:gangPendingSource?.kind||'png',
+    crop:gangPendingSource?.crop||null
   };
   gangItems.push(newItem);
   clearGangPending(); $('#gangQty').value=1;
@@ -3552,16 +3591,16 @@ function addGangImage(){
 /* Nova imagem sempre entra no final da fila (embaixo das já colocadas),
    sem reorganizar o que o cliente já posicionou/girou/esticou. */
 function appendGangPieces(it){
-  const width=sheetWidthCm(), gap=0.6;
-  const startY=gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0) + (gangPieces.length?gap:gap);
-  let x=gap, y=startY, shelfH=0;
+  const width=sheetWidthCm(), E=GANG_EDGE, G=GANG_GAP;
+  const startY=gangPieces.length?gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0)+G:E;
+  let x=E, y=startY, shelfH=0;
   // Mais larga que o rolo: entra deitada (igual ao packGangSheet).
   let w=it.wCm, h=it.hCm, angle=0;
-  if(w>width-2*gap && h<=width-2*gap){ [w,h]=[h,w]; angle=90; }
+  if(w>width-2*E && h<=width-2*E){ [w,h]=[h,w]; angle=90; }
   for(let i=0;i<it.qty;i++){
-    if(x+w > width-gap){ y+=shelfH+gap; x=gap; shelfH=0; }
+    if(x+w > width-E+1e-6){ y+=shelfH+G; x=E; shelfH=0; }
     gangPieces.push({itemId:it.id,img:it.img,wCm:w,hCm:h,xCm:x,yCm:y,angle,flipX:false,flipY:false});
-    x+=w+gap; shelfH=Math.max(shelfH,h);
+    x+=w+G; shelfH=Math.max(shelfH,h);
   }
   recalcGangCanvasHeight();
 }
@@ -3582,7 +3621,7 @@ function dpiLevel(it){const d=itemDpi(it);return d==null?'':d<DPI_BAD?'bad':d<DP
 function updateGangUsage(){
   const el=$('#gangUsage'); if(!el) return;
   if(!gangPieces.length){ el.hidden=true; return; }
-  const used=Math.max(...gangPieces.map(p=>p.yCm+p.hCm))+0.6;
+  const used=Math.max(...gangPieces.map(p=>p.yCm+p.hCm))+GANG_EDGE;
   const art=gangPieces.reduce((a,p)=>a+p.wCm*p.hCm,0);
   const pct=Math.min(100,Math.round(art/(sheetWidthCm()*used)*100));
   el.hidden=false;
@@ -3593,7 +3632,7 @@ function updateGangUsage(){
    A medida é a mesma da chapa: esticar uma peça na chapa muda a medida da arte
    (e de todas as cópias dela), e mudar aqui muda as peças na chapa. */
 const r1=v=>Math.round(Number(v)*10)/10;
-const gangMaxW=()=>sheetWidthCm()-1.2; // largura do rolo menos a margem dos dois lados
+const gangMaxW=()=>sheetWidthCm()-2*GANG_EDGE; // largura do rolo menos a margem dos dois lados
 function pieceUnrotated(p){ const odd=(p.angle||0)%180===90; return odd?{w:p.hCm,h:p.wCm}:{w:p.wCm,h:p.hCm}; }
 function applyItemSizeToPieces(it,except){
   gangPieces.filter(o=>o.itemId===it.id&&o!==except).forEach(o=>{
@@ -3667,17 +3706,19 @@ function renderGangList(){
    lado e embaixo das outras, e pode deitar (90°) quando isso economiza chapa.
    Testa algumas ordens (mais alta, maior área, maior lado...) e fica com a
    que der a chapa mais curta. rotate=false mantém todas em pé. */
-function packPieces(list,W,gap,rotate){
-  const BW=W-gap; // origem em (gap,gap); cada peça leva o espaçamento à direita e embaixo
+function packPieces(list,W,gap,rotate,edge=GANG_EDGE){
+  // Origem em (margem,margem); cada peça leva o espaço entre artes à direita e
+  // embaixo (a área tem esse espaço a mais pra última da linha encostar na margem).
+  const U=W-2*edge, BW=U+gap;
   let free=[{x:0,y:0,w:BW,h:1e7}], placed=[];
   const fits=(f,w,h)=>w<=f.w+1e-6&&h<=f.h+1e-6;
   for(const p of list){
     const opts=[[p.wCm,p.hCm,0]];
-    if(rotate||p.wCm>W-2*gap+1e-6) opts.push([p.hCm,p.wCm,90]);
+    if(rotate||p.wCm>U+1e-6) opts.push([p.hCm,p.wCm,90]);
     let best=null;
     for(const [w0,h0,angle] of opts){
-      if(angle===0&&p.wCm>W-2*gap+1e-6&&opts.length>1) continue; // não cabe em pé
-      const w=Math.min(w0,W-2*gap)+gap, h=h0+gap;
+      if(angle===0&&p.wCm>U+1e-6&&opts.length>1) continue; // não cabe em pé
+      const w=Math.min(w0,U)+gap, h=h0+gap;
       for(const f of free){
         if(!fits(f,w,h)) continue;
         const score=[f.y+h,f.x];
@@ -3686,7 +3727,7 @@ function packPieces(list,W,gap,rotate){
       }
     }
     if(!best) return null;
-    placed.push({...p,xCm:best.x+gap,yCm:best.y+gap,wCm:best.w-gap,hCm:best.h-gap,angle:((p.baseAngle||0)+best.angle)%180});
+    placed.push({...p,xCm:best.x+edge,yCm:best.y+edge,wCm:best.w-gap,hCm:best.h-gap,angle:((p.baseAngle||0)+best.angle)%180});
     // Corta os espaços livres que a peça ocupou (MaxRects).
     const r=best, next=[];
     for(const f of free){
@@ -3702,14 +3743,14 @@ function packPieces(list,W,gap,rotate){
   return placed;
 }
 // O jeito antigo (prateleiras): reserva para chapas com muitas peças.
-function packShelves(pieces,width,gap){
+function packShelves(pieces,width,gap,edge=GANG_EDGE){
   pieces=[...pieces].sort((a,b)=>b.hCm-a.hCm);
-  let x=gap, y=gap, shelfH=0;
+  let x=edge, y=edge, shelfH=0;
   return pieces.map(p=>{
     let w=p.wCm, h=p.hCm, angle=0;
-    if(w>width-2*gap && h<=width-2*gap){ [w,h]=[h,w]; angle=90; }
-    if(x+w > width-gap+1e-6){ y+=shelfH+gap; x=gap; shelfH=0; }
-    w=Math.min(w,width-2*gap);
+    if(w>width-2*edge && h<=width-2*edge){ [w,h]=[h,w]; angle=90; }
+    if(x+w > width-edge+1e-6){ y+=shelfH+gap; x=edge; shelfH=0; }
+    w=Math.min(w,width-2*edge);
     const out={...p, xCm:x, yCm:y, wCm:w, hCm:h, angle:((p.baseAngle||0)+angle)%180};
     x+=w+gap; shelfH=Math.max(shelfH,h);
     return out;
@@ -3730,7 +3771,7 @@ function gangPiecesFor(mask){
   return out;
 }
 function packGangSheet(rotate=true){
-  const width=sheetWidthCm(), gap=0.6;
+  const width=sheetWidthCm(), gap=GANG_GAP;
   const pieces=gangPiecesFor(0);
   const bottom=pl=>pl.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0);
   let best=packShelves(pieces,width,gap);
@@ -3755,7 +3796,7 @@ function packGangSheet(rotate=true){
       }
     }
   }
-  return {placed:best, totalH:Math.max(bottom(best)+gap, sheetMinHeightCm())};
+  return {placed:best, totalH:Math.max(bottom(best)+GANG_EDGE, sheetMinHeightCm())};
 }
 function autoArrangeGang(rerender,rotate=true){
   const {placed,totalH}=packGangSheet(rotate);
@@ -3771,7 +3812,7 @@ function clampGangPiece(p){
 }
 function recalcGangCanvasHeight(){
   const maxBottom=gangPieces.reduce((m,p)=>Math.max(m,p.yCm+p.hCm),0);
-  gangHeightCm=Math.max(sheetMinHeightCm(), maxBottom+0.6);
+  gangHeightCm=Math.max(sheetMinHeightCm(), maxBottom+GANG_EDGE);
 }
 function rotateGangPiece(p){
   const cx=p.xCm+p.wCm/2, cy=p.yCm+p.hCm/2;
@@ -4100,7 +4141,7 @@ async function encodePngInStrips(ow,oh,dpi,drawStrip,onProgress){
 // Medidas do arquivo da chapa: vai só de onde começa a arte até onde ela termina
 // (com a mesma folga de 0,6 cm das peças); a chapa da tela tem no mínimo 2 m.
 function gangSheetDims(pieces){
-  const width=sheetWidthCm(), dpi=CONFIG.dpi, gap=0.6;
+  const width=sheetWidthCm(), dpi=CONFIG.dpi, gap=GANG_EDGE;
   const top=Math.max(0,Math.min(...pieces.map(p=>p.yCm))-gap);
   const heightCm=Math.max(...pieces.map(p=>p.yCm+p.hCm))+gap-top;
   return {width,dpi,top,heightCm,ow:Math.round(width/2.54*dpi),oh:Math.round(heightCm/2.54*dpi)};
@@ -4150,7 +4191,10 @@ async function createGangOrder(){
       for(const it of items){
         if(it.kind!=='pdf'||!it.file) continue;
         try{
-          const hi=await pdfRenderAt(it.file,Math.round(it.wCm/2.54*(Number(CONFIG.dpi)||300)));
+          // Arte recortada (sem a margem transparente): desenha a página inteira na
+          // escala certa e corta o mesmo pedaço.
+          const c=it.crop, full=await pdfRenderAt(it.file,Math.round(it.wCm/(c?c.w:1)/2.54*(Number(CONFIG.dpi)||300)));
+          const hi=c?cropCanvas(full,c):full;
           pieces.forEach(p=>{ if(p.itemId===it.id) p.img=hi; });
         }catch(e){ console.warn('PDF em alta resolução falhou; usando a prévia',e); }
       }
